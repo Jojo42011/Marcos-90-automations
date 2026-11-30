@@ -1,6 +1,7 @@
 import express, { Express, Request } from "express";
 import {
-  dialerStore,
+  dialerStore as sharedStore,
+  type DialerStore,
   fail,
   text,
   uid,
@@ -32,6 +33,9 @@ import {
   createTrackerRecord,
   getTrackerRecordByLead,
 } from "../core/trackerStore.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+const requestStores = new AsyncLocalStorage<DialerStore>();
+const dialerStore = () => requestStores.getStore()!;
 export function registerDialer(
   app: Express,
   auth: (r: Request) => boolean,
@@ -57,7 +61,8 @@ export function registerDialer(
             return res
               .status(403)
               .json({ error: "An active team identity is required." });
-          res.json(await fn(req, actor));
+          if (tenantOwner() && tenantOwner() !== actor.id) return res.status(403).json({error:"Open your own dialer."});
+          res.json(await requestStores.run(sharedStore().forOwner(actor.id), () => fn(req, actor)));
         } catch (e) {
           const err = e as Error & {
             status?: number;
@@ -85,8 +90,8 @@ export function registerDialer(
       sessions = s.all<Session>("session"),
       calls = s.all("call"),
       pending = s.db
-        .prepare("SELECT COUNT(*) AS count FROM outbox WHERE done=0")
-        .get() as any;
+        .prepare("SELECT COUNT(*) AS count FROM outbox WHERE done=0 AND owner=?")
+        .get(actor.id) as any;
     return {
       actor: { id: actor.id, name: actor.name },
       members: roster(),
@@ -142,10 +147,10 @@ export function registerDialer(
   register("get", "/guide", () => ({
     navigation: { tab: "dialer", url: "/dialer" },
     scope:
-      "Shared authenticated team prospecting. CRM ownership and private chats remain separate.",
+      "Contacts, queues and history belong to the signed-in owner. Team scheduling and suppression safeguards remain shared.",
     operations: {
       contacts:
-        "GET /contacts?q=&listId=&assignedTo=&duplicates=true&page=1; GET /contacts/:id includes shared notes, calls, groups and property (listing details)",
+        "GET /contacts?q=&listId=&assignedTo=&duplicates=true&page=1; GET /contacts/:id includes owner-scoped notes, calls, groups and property (listing details)",
       import:
         "POST /import {csv,source,listId,apply:false} preview, then apply:true. Mojo/MLS columns (status, expired date, list price, DOM, MLS #, property type, beds, baths, sqft, year built, subdivision, MLS area, listing agent/office, owner name, tax ID) fill contact.property",
       lists:
@@ -233,12 +238,16 @@ export function registerDialer(
     const s = dialerStore(),
       contact = s.get("contact", String(req.params.id));
     if (!contact) fail("Contact not found", 404);
+    const viewer = user(req);
     const groups = s
       .all<DialerList>("list")
       .filter((l) => l.kind !== "handoff" && s.members(l.id).includes(contact.id))
       .map((l) => ({ id: l.id, name: l.name, kind: l.kind, system: l.system }));
     return {
       contact,
+      // A team Dialer contact can belong to another tenant with a colliding CRM id.
+      localTimeline: !!contact.crmLinked && !!viewer?.active &&
+        viewer.id === tenantOwner() && contact.ownerId === tenantOwner(),
       groups,
       notes: s.all("note").filter((n) => n.contactId === contact.id),
       calls: s
@@ -423,6 +432,7 @@ export function registerDialer(
     s.tx(() => {
       if (req.body.remove === true) {
         if (!s.get("list", String(req.params.id))) fail("List not found", 404);
+        for (const id of ids) if (!s.get("contact",id)) fail("Contact not found",404);
         for (const id of ids)
           s.db
             .prepare("DELETE FROM membership WHERE list_id=? AND contact_id=?")

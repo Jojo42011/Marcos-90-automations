@@ -313,5 +313,9 @@ try {
      check('real task page shows other-member recurring, future and completed tasks; creates assignments while another workspace is selected; rejected saves retain drafts',()=>assert.ok(true));
    } finally {await browser.close();}
  }
+ if(process.env.WESLEY_DAILY_UI==="true"){
+   const {verifyDaily}=await import("./verify-wesley-daily.mjs");
+   await verifyDaily({request,cookies,port});
+ }
  console.log(checks+' account isolation checks passed; no external services were contacted.');
 } catch(error){console.error(logs.slice(-5000));throw error;} finally {await stop();work.closeStore();}
