@@ -73,8 +73,23 @@ export async function connectorRequest(owner: string, projectId: string | null, 
   // RPC services can write through GET. Only known read methods bypass write consent.
   const read = s.id === "slack" ? /^(conversations\.(list|history|replies|info)|users\.(list|info)|auth\.test)$/.test(url.pathname.split("/").pop()!) : method === "GET" || (s.id === "notion" && method === "POST" && url.pathname === "/v1/search");
   if (!read && !c.allowWrites) throw new Error("This connection is read-only. Enable actions in Plugins first.");
-  const r = await fetch(url, { method, headers: { Authorization: `Bearer ${await accessToken(owner, c)}`, Accept: "application/json", "Content-Type": "application/json", "User-Agent": "Harvey", ...s.headers }, ...(method !== "GET" && input.body !== undefined ? { body: JSON.stringify(input.body) } : {}), redirect: "error", signal: AbortSignal.timeout(45000) });
-  const body = (await r.text()).slice(0, 60000); if (!r.ok) throw new Error(`${s.name} returned ${r.status}: ${body.slice(0, 300)}`);
+  const headers = { Authorization: `Bearer ${await accessToken(owner, c)}`, Accept:"application/json","Content-Type":"application/json","User-Agent":"Harvey",...s.headers };
+  const options:RequestInit = {method,headers,redirect:"error",signal:AbortSignal.timeout(45000),
+    ...(method !== "GET" && input.body !== undefined ? {body:JSON.stringify(input.body)} : {})};
+  let r = await fetch(url,options);
+  if(read && method==="GET" && [502,503,504].includes(r.status)){
+    await r.body?.cancel();
+    await new Promise(resolve=>setTimeout(resolve,350));
+    r=await fetch(url,options);
+  }
+  if(!r.ok){
+    await r.body?.cancel();
+    const advice = r.status===401 ? "Reconnect it in Plugins." : r.status===403 ? "Check the account permissions." :
+      r.status===429 ? "The service is rate limiting requests. Try again later." :
+      method==="GET" ? "Try again later." : "Check the service before repeating the action.";
+    throw new Error(`${s.name} returned ${r.status}. ${advice}`);
+  }
+  const body=(await r.text()).slice(0,60000);
   if (s.id === "slack") { let result: any; try { result = JSON.parse(body); } catch {} if (result?.ok === false) throw new Error(`Slack: ${String(result.error || "request failed")}`); }
   return { status: r.status, body };
 }

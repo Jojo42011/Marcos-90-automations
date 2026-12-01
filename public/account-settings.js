@@ -15,9 +15,36 @@
       (p.density==='compact'?'td,th{padding-top:6px!important;padding-bottom:6px!important}':'')+
       (p.reducedMotion?'*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}':'');
   }
+  async function refreshSocial(){
+    var section=dialog.querySelector('#social-settings'),status=section.querySelector('[role=status]'),actions=section.querySelector('.settings-actions');
+    actions.replaceChildren();
+    try{
+      var result=await fetch('/api/account/social-connection',{cache:'no-store'});
+      if(!result.ok)throw Error();
+      var data=await result.json();
+      section.hidden=!data.available;if(!data.available)return;
+      status.textContent='';
+      for(const platform of ['instagram','tiktok']){
+        const label=platform==='instagram'?'Instagram':'TikTok',connected=data.connected.includes(platform);
+        const button=document.createElement('button');button.type='button';button.disabled=connected;
+        button.textContent=connected?label+' connected':'Connect '+label;
+        button.onclick=async function(){
+          button.disabled=true;
+          try{
+            const r=await fetch('/api/account/social-connection?platform='+platform,{method:'POST',headers:{'X-CRM-Action':'connect'}});
+            if(!r.ok)throw Error();
+            const link=document.createElement('a');link.href=(await r.json()).url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Continue to '+label;
+            button.replaceWith(link);
+          }catch{status.textContent='Connection unavailable. Check status before trying again.';}
+        };
+        actions.appendChild(button);
+      }
+    }catch{section.hidden=false;status.textContent='Social connection status unavailable.';}
+    const refresh=document.createElement('button');refresh.type='button';refresh.textContent='Refresh status';refresh.onclick=refreshSocial;actions.appendChild(refresh);
+  }
   function open(){
     if(window.parent!==window && window.parent.AccountSettings){window.parent.AccountSettings.open();return;}
-    if(dialog){if(!dialog.open)dialog.showModal();return;}
+    if(dialog){if(!dialog.open)dialog.showModal();refreshSocial();return;}
     dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Account settings');
     dialog.className='account-settings';
     dialog.innerHTML=`<form method="dialog" class="settings-header"><h2>Account settings</h2><button class="settings-close" aria-label="Close settings">×</button></form><p class="settings-profile" id="account-settings-name"></p>
@@ -29,8 +56,8 @@
       <label class="settings-row"><span class="settings-label">Text size</span><span class="settings-range"><input name="fontSize" type="range" min="12" max="20" step="1"><output id="settings-size">14</output></span></label>
       <label class="settings-row"><span class="settings-label">Reduce motion<span class="settings-hint">Keep transitions subtle and still</span></span><input name="reducedMotion" type="checkbox" role="switch"></label></section>
       <div class="settings-actions"><p role="status" id="account-settings-status"></p><button class="settings-save" type="submit">Save changes</button></div></form>
-      <footer class="settings-footer"><button type="button" id="account-settings-logout">Log out</button></footer>`;
-    document.body.appendChild(dialog);
+      <section class="settings-section" id="social-settings" hidden><h3>Social accounts</h3><p role="status"></p><div class="settings-actions"></div></section><footer class="settings-footer"><button type="button" id="account-settings-logout">Log out</button></footer>`;
+    document.body.appendChild(dialog);refreshSocial();
     var form=dialog.querySelector('#account-settings-form');
     Object.keys(preferences).forEach(function(k){var field=form.elements.namedItem(k);if(field){if(field.type==='checkbox')field.checked=preferences[k];else field.value=preferences[k];}});
     form.elements.fontSize.oninput=function(){dialog.querySelector('#settings-size').value=this.value;};form.elements.fontSize.oninput();
