@@ -69,7 +69,15 @@ async function call(s:Session,name:string,args:any={},timeout=15000,signal?:Abor
   const request=new AbortController(),abort=()=>request.abort(signal?.reason);
   signal?.addEventListener('abort',abort,{once:true});
   let result:any;
-  try{result=await s.client.callTool({name,arguments:args},undefined,{timeout,signal:request.signal});}
+  try{
+    const invoke=()=>s.client.callTool({name,arguments:args},undefined,{timeout,signal:request.signal});
+    try{result=await invoke();}
+    catch(error){
+      if(name!=="browser_snapshot" || request.signal.aborted || !/timed? ?out|timeout/i.test(String(error)))throw error;
+      s.metrics.calls++;
+      result=await invoke();
+    }
+  }
   finally{signal?.removeEventListener('abort',abort);}
   // This MCP version puts implicit action snapshots in local files. Return their
   // actual observations to the model without paying for another browser call.
