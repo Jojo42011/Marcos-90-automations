@@ -14,6 +14,7 @@ import { DEFAULT_PROPERTY_FIELDS, PROPERTY_CATALOG, isPropertyField } from "./pr
 import { BUYER_STAGES, SELLER_STAGES } from "../core/types.js";
 import { syncDialer } from "./sync.js";
 import {
+  isCallable,
   parseQueueId,
   queueContacts,
   queueSummaries,
@@ -82,6 +83,8 @@ export function registerDialer(
     await syncDialer();
     const s = dialerStore(),
       contacts = s.contacts(),
+      candidates = s.queueCandidates(actor.id, contacts),
+      candidateIds = new Set(candidates.map(c=>c.id)),
       sessions = s.all<Session>("session"),
       calls = s.all("call"),
       pending = s.db
@@ -92,7 +95,7 @@ export function registerDialer(
       members: roster(),
       lists: s
         .visibleLists(actor.id)
-        .map((l) => ({ ...l, count: s.members(l.id).length })),
+        .map((l) => ({ ...l, count: s.members(l.id).filter(id=>l.system==="appointments" || candidateIds.has(id)).length })),
       sessionCounts: Object.fromEntries(
         sessions.map((s) => [
           s.id,
@@ -120,7 +123,7 @@ export function registerDialer(
         .sort((a, b) => a.startAt.localeCompare(b.startAt)),
       totals: {
         contacts: contacts.length,
-        callable: contacts.filter((c) => c.phone && !c.dnc).length,
+        callable: candidates.filter(isCallable).length,
         calls: calls.length,
         connected: calls.filter((c) =>
           ["talked", "appointment_set"].includes(c.outcome),
@@ -128,7 +131,7 @@ export function registerDialer(
       },
       sync: s.all("sync"),
       pendingSync: pending.count,
-      queues: queueSummaries(contacts, s.bookedAppointmentIds()),
+      queues: queueSummaries(candidates, s.bookedAppointmentIds()),
       capabilities: {
         callMode: "external_phone",
         automaticDialing: false,
@@ -178,12 +181,12 @@ export function registerDialer(
     limits:
       "Quo has no documented call initiation or number purchase endpoint. Never claim a call connected from opening a phone link. No external calendar invitations are sent. Dates must include timezone offset. All mutations use the signed-in actor.",
   }));
-  register("get", "/queues", async () => {
+  register("get", "/queues", async (_req, actor) => {
     await syncDialer();
     const s = dialerStore();
-    return { queues: queueSummaries(s.contacts(), s.bookedAppointmentIds()) };
+    return { queues: queueSummaries(s.queueCandidates(actor.id), s.bookedAppointmentIds()) };
   });
-  register("get", "/contacts", (req) => {
+  register("get", "/contacts", (req, actor) => {
     const s = dialerStore();
     let rows = s.contacts();
     const booked = s.bookedAppointmentIds();
@@ -192,6 +195,7 @@ export function registerDialer(
       assigned = text(req.query.assignedTo),
       queueId = parseQueueId(req.query.queue);
     if (req.query.queue && !queueId) fail("Choose a valid calling queue.");
+    if (queueId || (listId && s.get("list",listId)?.system!=="appointments")) rows=s.queueCandidates(actor.id,rows);
     if (queueId) rows = queueContacts(rows, queueId, booked);
     if (listId) {
       const ids = new Set(s.members(listId));
@@ -225,6 +229,7 @@ export function registerDialer(
     return {
       contacts: rows.slice((page - 1) * limit, page * limit),
       total: rows.length,
+      callableTotal:s.queueCandidates(actor.id,rows).filter(isCallable).length,
       page,
       limit,
     };

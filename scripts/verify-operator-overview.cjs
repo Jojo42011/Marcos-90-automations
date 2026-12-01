@@ -38,7 +38,15 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  assert.equal(await crm.locator('#feedCount').textContent(),'…');
  assert.match(await page.locator('#whoLabel').innerText(),/Jordan Lee/i);
  unblock();await crm.locator('#feedCount[title="New and hot CRM leads"]').waitFor();
+ const bell=crm.getByRole('button',{name:/^Notifications/});
+ assert.equal(await crm.locator('#oaDialog').isVisible(),false);
+ await bell.click();
  await crm.locator('#oaList .oa-row, #oaList .oa-empty').first().waitFor();
+ await crm.getByRole('button',{name:'Replies',exact:true}).click();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'notifications-open-'+width+'.png')});
+ await page.keyboard.press('Escape');
+ assert.equal(await crm.locator('#oaDialog').isVisible(),false);
+ assert.equal(await bell.evaluate(b=>document.activeElement===b),true);
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-overview-'+width+'.png')});
  await crm.locator('[data-side="buyer"] [data-po-meta="all"]').first().click();
  await crm.frameLocator('#trackerFrame').locator('#board').waitFor();

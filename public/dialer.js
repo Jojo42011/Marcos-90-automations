@@ -316,7 +316,7 @@
           '<small style="padding:7px 10px">No ' +
             (kind === "list" ? "lists" : "groups") +
             " yet</small>";
-      $("#startButton").disabled = !mySession() && view === "contacts" && !contactTotal;
+      $("#startButton").disabled = !mySession() && (overview.totals.callable === 0 || (view === "contacts" && !contactTotal));
       $("#startButton").textContent = mySession()
         ? "Resume session"
         : "Start session";
@@ -528,7 +528,7 @@
             )
             .join("")
         : '<div class="empty"><p>No upcoming appointments. Book one directly from a contact or a calling session.</p><button data-action="book">Book appointment</button></div>') +
-      '</section><section class="panel full-width"><div class="panel-header"><div><h2>Recent sessions</h2><p>Sessions and outcomes recorded by the caller</p></div><button data-action="start">' +
+      '</section><section class="panel full-width"><div class="panel-header"><div><h2>Recent sessions</h2><p>Sessions and outcomes recorded by the caller</p></div><button data-action="start" ' + (!s && overview.totals.callable===0 ? "disabled" : "") + '>' +
       (s ? "Continue your session" : "Start a session") +
       "</button></div>" +
       (overview.sessions.length
@@ -551,7 +551,7 @@
     const d = await api("/contacts?" + p);
     if (serial !== requestSerial || view !== "contacts") return;
     contactRows = d.contacts;
-    contactTotal = d.total;
+    contactTotal = d.callableTotal ?? d.total;
     $("#startButton").disabled = !mySession() && !contactTotal;
     const s = mySession();
     if (s && s.queue[s.position]) {
@@ -575,7 +575,7 @@
           (currentList().missing
             ? " · " + fmt(currentList().missing) + " had no Dialer contact yet"
             : "") +
-          '</span></div><button class="primary" data-action="start">Call this list</button></div>'
+          '</span></div><button class="primary" data-action="start" ' + (!s && !contactTotal ? "disabled" : "") + '>Call this list</button></div>'
         : "") +
       '<form id="searchForm" class="toolbar"><input id="search" name="q" type="search" aria-label="Search contacts" placeholder="Search name, phone, address…" value="' +
       esc(q) +
