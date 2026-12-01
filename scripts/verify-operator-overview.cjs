@@ -22,7 +22,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM||undefined,headless:true});
  for(const width of [1280,480]){
  const page=await browser.newPage({viewport:{width,height:900}});
- await page.context().addCookies([{name:'mp_account',value:'review-agent',url:B}]);
+ await page.context().addCookies([{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
  await page.route('**/*',r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
  await page.route('**/api/auth/me',r=>r.fulfill({json:{user:{id:'review-agent',name:'Jordan Lee',role:'agent'}}}));
  let unblock, release; const hold=new Promise(r=>unblock=r), brief=new Promise(r=>release=r);
@@ -81,6 +81,15 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await f.getByRole('button',{name:'Back to People'}).click();
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
  console.log(width,'shell deep link, single startup module, identity, independent pipeline, pending feed, delayed brief, follow-up, empty queue and retained profile passed');
+ await page.route('**/api/account/social-connection',r=>r.fulfill({json:{available:true,connected:['instagram']}}));
+ await page.route('**/api/account/social-connection?platform=tiktok',r=>r.fulfill({json:{url:'https://zernio.com/fixture-connect'}}));
+ await crm.locator('#crmAccountSettings').click();
+ const settings=page.getByRole('dialog',{name:'Account settings'}),social=settings.locator('#social-settings');
+ await social.getByRole('button',{name:'Instagram connected'}).waitFor();
+ await social.getByRole('button',{name:'Connect TikTok'}).click();
+ await social.getByRole('link',{name:'Continue to TikTok'}).waitFor();
+ await social.scrollIntoViewIfNeeded();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'social-settings-'+width+'.png')});
  await page.close();
  }
 }finally{if(browser)await browser.close();srv.kill()}})().catch(e=>{console.error(e.stack,log.replace(/token[^\n]*/gi,'[redacted]').slice(-300));process.exitCode=1});

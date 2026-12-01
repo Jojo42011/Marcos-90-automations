@@ -1,3 +1,4 @@
+import {socialConnection} from "./socialConnection.js";
 import { proxyAccount, readAccountJson } from "./accountProxy.js";
 import { accountPreferences, saveAccountPreferences } from "./accountPreferences.js";
 import { accountBridgeUser, accountBridgeToken, issueAccountBridge } from "./accountBridge.js";
@@ -200,6 +201,7 @@ export function accountMiddleware(sessionUser: (req: Request) => CRMUser | null,
       }
       return next();
     }
+    if(req.path === "/api/account/social-connection"){await socialConnection(req,res,sessionUser(req));return;}
     if (user) {
       res.cookie("mp_account", user.name.trim().split(/\s+/)[0].toLowerCase(), { sameSite: "lax", secure: req.secure, path: "/" });
       res.cookie("mp_account_id", user.id, { sameSite: "lax", secure: req.secure, path: "/" });
