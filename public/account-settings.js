@@ -20,26 +20,26 @@
     actions.replaceChildren();
     try{
       var result=await fetch('/api/account/social-connection',{cache:'no-store'});
-      if(!result.ok)throw Error();
+      if(!result.ok)throw Error((await result.json()).error || 'Social status unavailable.');
       var data=await result.json();
       section.hidden=!data.available;if(!data.available)return;
-      status.textContent='';
+      status.textContent='Billing and request limits are shared across the team.';
       for(const platform of ['instagram','tiktok']){
         const label=platform==='instagram'?'Instagram':'TikTok',connected=data.connected.includes(platform);
         const button=document.createElement('button');button.type='button';button.disabled=connected;
-        button.textContent=connected?label+' connected':'Connect '+label;
+        button.textContent=connected?label+' connected':(data.disconnected?.includes(platform)?'Reconnect ':'Connect ')+label;
         button.onclick=async function(){
           button.disabled=true;
           try{
             const r=await fetch('/api/account/social-connection?platform='+platform,{method:'POST',headers:{'X-CRM-Action':'connect'}});
-            if(!r.ok)throw Error();
+            if(!r.ok)throw Error((await r.json()).error || 'Connection unavailable.');
             const link=document.createElement('a');link.href=(await r.json()).url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Continue to '+label;
             button.replaceWith(link);
-          }catch{status.textContent='Connection unavailable. Check status before trying again.';}
+          }catch(e){status.textContent=e.message || 'Connection unavailable.';}
         };
         actions.appendChild(button);
       }
-    }catch{section.hidden=false;status.textContent='Social connection status unavailable.';}
+    }catch(e){section.hidden=false;status.textContent=e.message || 'Social connection status unavailable.';}
     const refresh=document.createElement('button');refresh.type='button';refresh.textContent='Refresh status';refresh.onclick=refreshSocial;actions.appendChild(refresh);
   }
   function open(){

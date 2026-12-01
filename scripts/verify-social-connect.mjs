@@ -9,11 +9,11 @@ let calls=0;
 const transport=async(url,opts)=>{
  calls++;
  if(opts.method==="POST"){
-   assert.deepEqual(JSON.parse(opts.body),{profileId:profile,platform:"instagram",expiresInDays:1});
+   assert.deepEqual(JSON.parse(opts.body),{profileId:profile,platform:"instagram",expiresInDays:1,accountId:"fixture-account"});
    return Response.json({invite:{inviteUrl:"https://zernio.com/fixture"}});
  }
  assert.equal(new URL(url).searchParams.get("profileId"),profile);
- return Response.json({accounts:[{profileId:profile,platform:"instagram",isActive:true},{profileId:other,platform:"tiktok",isActive:true}]});
+ return Response.json({accounts:[{profileId:profile,platform:"instagram",_id:"fixture-account",isActive:false},{profileId:other,platform:"tiktok",isActive:true}]});
 };
 async function request(method,actor,site="same-origin"){
  const res={code:200,set(){},status(code){this.code=code;return this;},json(body){this.body=body;}};
@@ -21,10 +21,16 @@ async function request(method,actor,site="same-origin"){
  return res;
 }
 const user={id:"fixture-a",active:true};
-assert.deepEqual((await request("GET",user)).body.connected,["instagram"]);
+assert.deepEqual((await request("GET",user)).body.disconnected,["instagram"]);
 assert.equal((await request("POST",user)).body.url,"https://zernio.com/fixture");
 assert.equal((await request("POST",user,"cross-site")).code,403);
 assert.equal((await request("POST",{...user,active:false})).code,403);
 assert.equal((await request("POST",{...user,id:"unmapped"})).code,403);
-assert.equal(calls,2);
+assert.equal(calls,3);
 console.log("PASS scoped social status and hosted connection with mocked provider, no outbound requests.");
+for(const status of [402,429]){
+ const res={set(){},status(code){this.code=code;return this;},json(body){this.body=body;}};
+ await socialConnection({method:"GET"},res,user,async()=>new Response(null,{status}));
+ assert.equal(res.code,status);
+ assert.match(res.body.error,/shared Zernio/);
+}
