@@ -40,12 +40,19 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  unblock();await crm.locator('#feedCount[title="New and hot CRM leads"]').waitFor();
  await crm.locator('#oaList .oa-row, #oaList .oa-empty').first().waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-overview-'+width+'.png')});
+ await crm.locator('[data-side="buyer"] [data-po-meta="all"]').first().click();
+ await crm.frameLocator('#trackerFrame').locator('#board').waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-pipeline-'+width+'.png')});
  await crm.locator('.rail [data-view="messages"]').click();
  await crm.locator('#view-messages.on').waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-messages-'+width+'.png')});
  await crm.locator('.rail [data-view="people"]').click();
  const f=crm.frameLocator('iframe[title="People and contact profiles"]');
+ await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-people-'+width+'.png')});
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).click();
  await f.getByText('Reviewed the short list of homes.',{exact:true}).waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-contact-'+width+'.png')});
  await f.getByRole('button',{name:'Add follow-up',exact:true}).click();
  await f.getByRole('dialog').waitFor(); release();
  await f.getByRole('button',{name:'Cancel'}).click();
@@ -60,6 +67,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await d.locator('[data-queue="due"]:visible').first().click();
  await d.getByText(/No dialer contacts match/).waitFor();
  assert.equal(await d.locator('#startButton').isDisabled(),true);
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-dialer-'+width+'.png')});
  await page.locator('.nav-item[data-key="crm"]').click();
  await f.getByRole('button',{name:'Back to People'}).click();
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
