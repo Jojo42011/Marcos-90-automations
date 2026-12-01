@@ -149,6 +149,13 @@ export class DialerStore {
   contacts() {
     return this.all<Contact>("contact").filter((c) => !c.archived);
   }
+  queueCandidates(actor: string, contacts = this.contacts()): Contact[] {
+    const reset = this.get<{at:string;excludedIds:string[]}>("queue-reset", actor);
+    if (!reset) return contacts;
+    const cutoff = Date.parse(reset.at);
+    const excluded = new Set(reset.excludedIds);
+    return contacts.filter(c => Date.parse(c.createdAt) > cutoff && !excluded.has(c.id));
+  }
   import(
     csv: string,
     actor: string,
@@ -326,7 +333,7 @@ export class DialerStore {
    */
   handoff(actor: string, crmIds: string[], label: string, preferOwner: string) {
     return this.tx(() => {
-      const contacts = this.contacts();
+      const contacts = this.queueCandidates(actor);
       const byOwnerCrm = new Map(contacts.map((c) => [c.ownerId + "\u0000" + c.crmId, c]));
       const byCrm = new Map<string, Contact[]>();
       for (const c of contacts) byCrm.set(c.crmId, [...(byCrm.get(c.crmId) || []), c]);
@@ -399,7 +406,7 @@ export class DialerStore {
       if (listId && !this.get("list", listId)) fail("List not found", 404);
       const chosen = ids ? new Set(ids) : null;
       const booked = this.bookedAppointmentIds();
-      const queue = this.contacts()
+      const queue = this.queueCandidates(actorId)
         .filter(
           (c) =>
             isCallable(c) &&

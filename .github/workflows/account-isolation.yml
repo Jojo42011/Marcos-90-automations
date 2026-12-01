@@ -39,6 +39,7 @@ jobs:
       - run: node scripts/verify-crm-message-center.mjs
       - run: node scripts/verify-growth-transport.mjs
       - run: node scripts/verify-dialer-import.mjs
+      - run: node scripts/verify-calling-queue-reset.mjs
       - run: node scripts/verify-dialer-workspace.mjs
       - run: node scripts/verify-dialer-follow-up.mjs
       - run: node scripts/verify-smartposter-flow.mjs

@@ -33,10 +33,20 @@ function collectOverviewAlerts(input) {
 if(typeof module!=='undefined')module.exports={collectOverviewAlerts};
 if(typeof document!=='undefined')(function(){
   var state={tasks:[],notifications:[],scheduled:[]},rows=[],filter='all',request=0,errors=[];
+  const dialog=document.getElementById('oaDialog'),bell=document.getElementById('oaBell');
+  bell.onclick=function(){if(!dialog.open)dialog.showModal();};
+  document.getElementById('oaClose').onclick=function(){dialog.close();};
+  dialog.addEventListener('click',function(e){
+    if(e.target!==dialog)return;
+    const box=dialog.getBoundingClientRect();
+    if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)dialog.close();
+  });
   function paint(){
     var list=document.getElementById('oaList');if(!list)return;
     rows=collectOverviewAlerts({leads:LIVE_DATA?LEADS:[],conversations:LIVE_DATA?CONVOS.map(function(c){return Object.assign({},c,{key:convKey(c)});}):[],allowedIds:USER_FILTER===null?null:dashLeads().map(function(l){return l.id;}),tasks:state.tasks,notifications:state.notifications,scheduled:state.scheduled});
     var selected=rows.filter(function(r){return filter==='all'||r.kind===filter;});
+    document.getElementById('oaDot').hidden=!rows.length;
+    bell.setAttribute('aria-label',rows.length?'Notifications ('+rows.length+')':'Notifications');
     document.getElementById('overviewAlertCount').textContent=LIVE_DATA && !errors.length ? String(rows.length) : '';
     document.getElementById('oaStatus').textContent=errors.length?'Could not refresh '+errors.join(', ')+'. Other available items are shown.':'';
     if(!LIVE_DATA && !selected.length && !errors.length){list.textContent='';document.getElementById('oaStatus').textContent='Waiting for contact activity…';return;}
@@ -54,7 +64,7 @@ if(typeof document!=='undefined')(function(){
   };
   window.refreshOverviewAlerts=function(){if(!inFlight)inFlight=refresh().finally(()=>{inFlight=null;});return inFlight;};
   document.getElementById('oaTabs').onclick=function(e){var b=e.target.closest('[data-alert]');if(!b)return;filter=b.dataset.alert;this.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',String(x===b));});paint();};
-  document.getElementById('oaList').onclick=function(e){var b=e.target.closest('[data-key]');if(!b)return;var row=rows.find(function(r){return r.key===b.dataset.key;});if(!row)return;
+  document.getElementById('oaList').onclick=function(e){var b=e.target.closest('[data-key]');if(!b)return;var row=rows.find(function(r){return r.key===b.dataset.key;});if(!row)return;dialog.close();
     if(row.conversationKey){var index=CONVOS.findIndex(function(c){return convKey(c)===row.conversationKey;});if(index<0){crmToast('This conversation is no longer in the loaded inbox.');return;}document.querySelector('.rail [data-view="messages"]').click();document.querySelector('#msgTabs [data-mt="all"]').click();openThread(index);}
     else if(row.scheduledId){document.querySelector('.rail [data-view="messages"]').click();document.querySelector('#msgTabs [data-mt="scheduled"]').click();}
     else if(LEADS.some(function(l){return l.id===row.leadId;})){openLead(row.leadId,'note');if(row.kind==='task'){var tasks=document.getElementById('ldTasksBlk');if(tasks)tasks.scrollIntoView({block:'center'});}if(row.notificationId)fetch(crmApi('/api/crm/notifications/'+encodeURIComponent(row.notificationId)+'/read'),{method:'POST'}).then(function(r){if(r.ok)window.refreshOverviewAlerts();}).catch(function(){});}
