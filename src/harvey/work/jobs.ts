@@ -139,8 +139,8 @@ export async function executeJob(owner:string,id:string,executor=runChat) {
   }
 }
 function jobOwners(): string[] {
-  if(process.env.ACCOUNT_ISOLATION!=="true") return owners("job");
-  return process.env.TENANT_OWNER_ID ? [process.env.TENANT_OWNER_ID] : [];
+  if(process.env.TENANT_OWNER_ID) return [process.env.TENANT_OWNER_ID];
+  return process.env.ACCOUNT_ISOLATION==="true" ? [] : owners("job");
 }
 export function recoverJobs() {
   for(const owner of jobOwners())for(const job of list<WorkJob>("job",owner)) {
