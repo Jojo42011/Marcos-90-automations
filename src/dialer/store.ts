@@ -96,18 +96,39 @@ export class DialerStore {
       `CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(kind,id)); CREATE TABLE IF NOT EXISTS membership(list_id TEXT NOT NULL,contact_id TEXT NOT NULL,PRIMARY KEY(list_id,contact_id)); CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,owner TEXT NOT NULL,body TEXT NOT NULL,done INTEGER DEFAULT 0,error TEXT); CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,at TEXT NOT NULL,body TEXT NOT NULL);`,
     );
   }
+  private scope?: string;
+  private safetyStore?: DialerStore;
+  forOwner(owner: string): DialerStore {
+    if (!owner) fail("A dialer owner is required.", 403);
+    const view: DialerStore = Object.create(this);
+    view.scope = owner;
+    view.safetyStore = this;
+    return view;
+  }
+  private selection(kind: string) {
+    if (!this.scope) return { sql: "", args: [] as string[] };
+    const contact = "SELECT id FROM records WHERE kind='contact' AND json_extract(body,'$.ownerId')=?";
+    const conditions: Record<string, string> = {
+      contact: "json_extract(body,'$.ownerId')=?",
+      list: "(json_extract(body,'$.createdBy')=? OR id='system-appointments')",
+      call: "json_extract(body,'$.contactId') IN (" + contact + ")",
+      note: "json_extract(body,'$.contactId') IN (" + contact + ")",
+      appointment: "json_extract(body,'$.contactId') IN (" + contact + ")",
+      session: "json_extract(body,'$.actorId')=? AND NOT EXISTS (SELECT 1 FROM json_each(records.body,'$.queue') q WHERE q.value NOT IN (" + contact + "))",
+      "queue-reset": "id=?", sync: "id=?", numbers: "id=?", prefs: "id=?",
+    };
+    const predicate = conditions[kind];
+    return { sql: " AND " + (predicate || "0"), args: predicate ? Array(kind === "session" ? 2 : 1).fill(this.scope) : [] };
+  }
   all<T = any>(kind: string): T[] {
-    return (
-      this.db
-        .prepare("SELECT body FROM records WHERE kind=?")
-        .all(kind) as any[]
-    ).map((r) => JSON.parse(r.body));
+    const {sql,args} = this.selection(kind);
+    const rows = this.db.prepare("SELECT body FROM records WHERE kind=?" + sql).all(kind,...args) as {body:string}[];
+    return rows.map(row => JSON.parse(row.body));
   }
   get<T = any>(kind: string, id: string): T | undefined {
-    const r = this.db
-      .prepare("SELECT body FROM records WHERE kind=? AND id=?")
-      .get(kind, id) as any;
-    return r ? JSON.parse(r.body) : undefined;
+    const {sql,args} = this.selection(kind);
+    const row = this.db.prepare("SELECT body FROM records WHERE kind=? AND id=?" + sql).get(kind,id,...args) as {body:string}|undefined;
+    return row && JSON.parse(row.body);
   }
   put(kind: string, r: any) {
     this.db
@@ -131,10 +152,12 @@ export class DialerStore {
       .run(event.id, owner, JSON.stringify(event));
   }
   members(id: string): string[] {
+    if (this.scope && !this.get("list",id)) return [];
+    const filter = this.selection("contact");
     return (
       this.db
-        .prepare("SELECT contact_id FROM membership WHERE list_id=?")
-        .all(id) as any[]
+        .prepare("SELECT contact_id FROM membership WHERE list_id=? AND contact_id IN (SELECT id FROM records WHERE kind='contact'" + filter.sql + ")")
+        .all(id,...filter.args) as any[]
     ).map((r) => r.contact_id);
   }
   addMembers(id: string, ids: string[]) {
@@ -553,8 +576,9 @@ export class DialerStore {
       if (!c) fail("The queue is complete. End this session.");
       if (c.dnc || c.archived || phoneKey(c.phone).length < 10)
         fail("This contact is not callable. Skip to the next contact.", 409);
-      if(this.contacts().some(x=>x.dnc&&phoneKey(x.phone)===phoneKey(c.phone)))fail("This phone number is marked do not call.",409);
-      if (this.all("call").some((x) => (x.contactId === c.id || phoneKey(x.phone)===phoneKey(c.phone)) && !x.endedAt))
+      const safety = this.safetyStore || this;
+      if(safety.contacts().some(x=>x.dnc&&phoneKey(x.phone)===phoneKey(c.phone)))fail("This phone number is marked do not call.",409);
+      if (safety.all("call").some((x) => (x.contactId === c.id || phoneKey(x.phone)===phoneKey(c.phone)) && !x.endedAt))
         fail("Another team member is already working this contact.", 409);
       const call = {
         id: uid(),
@@ -665,7 +689,7 @@ export class DialerStore {
       const assignedTo = text(b.assignedTo || old?.assignedTo || actor);
       if (
         status === "scheduled" &&
-        this.all("appointment").some(
+        (this.safetyStore || this).all("appointment").some(
           (a) =>
             a.id !== existingId &&
             a.status === "scheduled" &&

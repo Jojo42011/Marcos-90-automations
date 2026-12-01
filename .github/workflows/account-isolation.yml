@@ -23,6 +23,8 @@ jobs:
       - run: node scripts/verify-comment-agent.mjs
       - run: node scripts/verify-dm-reliability.mjs
       - run: node scripts/verify-task-owner-recovery.mjs
+      - run: node scripts/verify-session-storage.mjs
+      - run: FOUR_AGENT_REVIEW=1 node scripts/verify-account-isolation.mjs
       - run: node scripts/verify-account-isolation.mjs
       - run: node scripts/verify-account-ui.mjs
       - run: node scripts/verify-harvey-credential-consent.mjs
@@ -67,4 +69,4 @@ jobs:
       - run: HARVEY_BROWSER_EXECUTABLE=$(node -p "require('playwright').chromium.executablePath()") node scripts/verify-browser-recovery.mjs
       - run: HARVEY_BROWSER_EXECUTABLE=$(node -p "require('playwright').chromium.executablePath()") node scripts/verify-browser-upload.mjs
       - run: HARVEY_BROWSER_EXECUTABLE=$(node -p "require('playwright').chromium.executablePath()") node scripts/verify-harvey-computer-ui.mjs
-      - run: TASK_UI_BROWSER=true HARVEY_BROWSER_EXECUTABLE=$(node -p "require('playwright').chromium.executablePath()") node scripts/verify-account-isolation.mjs
+      - run: WESLEY_DAILY_UI=true TASK_UI_BROWSER=true HARVEY_BROWSER_EXECUTABLE=$(node -p "require('playwright').chromium.executablePath()") node scripts/verify-account-isolation.mjs

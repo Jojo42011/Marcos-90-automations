@@ -2,7 +2,7 @@ import { dataPath } from "./tenantData.js";
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync } from "fs";
 import path from "path";
-import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import type { Request } from "express";
 
 function resolveAuthDbPath(): string {
@@ -60,6 +60,12 @@ function getDb(): Database.Database {
   if (!db) {
     db = new Database(resolveAuthDbPath());
     initSchema(db);
+    const database = db;
+    database.transaction(() => {
+      const rows = database.prepare("SELECT token FROM sessions WHERE length(token)=64 AND token NOT GLOB '*[^0-9a-f]*'").all() as {token:string}[];
+      const update = database.prepare("UPDATE sessions SET token=? WHERE token=?");
+      for (const row of rows) update.run(sessionKey(row.token), row.token);
+    }).immediate();
   }
   return db;
 }
@@ -87,16 +93,12 @@ export function verifyPassword(password: string, stored: string | undefined): bo
   }
 }
 
-/** Short, readable temp password for admin-issued/new accounts (e.g. "sunny-tide-4821"). */
-const WORDS = [
-  "sunny", "tide", "cedar", "amber", "coral", "meadow", "willow", "harbor",
-  "granite", "cobalt", "maple", "sierra", "quartz", "violet", "canyon", "ember",
-];
 export function genTempPassword(): string {
-  const a = WORDS[Math.floor(Math.random() * WORDS.length)];
-  const b = WORDS[Math.floor(Math.random() * WORDS.length)];
-  const n = 1000 + Math.floor(Math.random() * 9000);
-  return `${a}-${b}-${n}`;
+  return randomBytes(20).toString("base64url");
+}
+
+function sessionKey(token: string): string {
+  return "sha256:" + createHash("sha256").update(token).digest("hex");
 }
 
 function reqIp(req: Request): string {
@@ -117,7 +119,7 @@ export function createSession(userId: string, req: Request): string {
     .prepare(
       `INSERT INTO sessions (token, user_id, created_at, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .run(token, userId, now.toISOString(), expires.toISOString(), reqIp(req), reqUa(req));
+    .run(sessionKey(token), userId, now.toISOString(), expires.toISOString(), reqIp(req), reqUa(req));
   return token;
 }
 
@@ -132,10 +134,10 @@ export function getSession(token: string): SessionRow | null {
   if (!token) return null;
   const row = getDb()
     .prepare(`SELECT token, user_id as userId, created_at as createdAt, expires_at as expiresAt FROM sessions WHERE token = ?`)
-    .get(token) as SessionRow | undefined;
+    .get(sessionKey(token)) as SessionRow | undefined;
   if (!row) return null;
   if (new Date(row.expiresAt).getTime() < Date.now()) {
-    getDb().prepare(`DELETE FROM sessions WHERE token = ?`).run(token);
+    getDb().prepare(`DELETE FROM sessions WHERE token = ?`).run(sessionKey(token));
     return null;
   }
   return row;
@@ -143,7 +145,7 @@ export function getSession(token: string): SessionRow | null {
 
 export function destroySession(token: string): void {
   if (!token) return;
-  getDb().prepare(`DELETE FROM sessions WHERE token = ?`).run(token);
+  getDb().prepare(`DELETE FROM sessions WHERE token = ?`).run(sessionKey(token));
 }
 
 export function destroyAllSessionsForUser(userId: string): void {

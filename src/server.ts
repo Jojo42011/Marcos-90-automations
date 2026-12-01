@@ -1715,12 +1715,16 @@ app.post("/api/quo/webhook", express.json({ limit: "256kb" }), async (req, res) 
     if (isTenantGateway()) {
       const { getUsers } = await import("./core/users.js");
       const { forwardQuoWebhookToOwner } = await import("./core/tenantGateway.js");
-      const marco = getUsers().find((u) => /^marco(?:\s|$)/i.test(u.name.trim()) && u.active !== false);
-      if (!marco) { res.status(202).json({ ok: true, ignored: "no marco account" }); return; }
+      const line = req.body?.data?.phoneNumberId ?? req.body?.phoneNumberId;
+      let routes: unknown;
+      try { routes = JSON.parse(process.env.QUO_INBOUND_LINE_ROUTES || "[]"); } catch { routes = []; }
+      const matches = Array.isArray(routes) && typeof line === "string" && line ? routes.filter(r => r?.lineId === line) : [];
+      const account = matches.length === 1 && getUsers().find(u => u.active && u.id === matches[0].ownerId);
+      if (!account) { res.status(202).json({ok:true,ignored:"unmapped line"}); return; }
       const raw = Buffer.from(JSON.stringify(req.body ?? {}), "utf8");
       const qs = new URLSearchParams(req.query as Record<string, string>).toString();
-      res.status(200).json({ ok: true, routed: "marco" });
-      void forwardQuoWebhookToOwner(marco.id, raw, qs).then((fwd) => {
+      res.status(200).json({ ok: true, routed: true });
+      void forwardQuoWebhookToOwner(account.id, raw, qs).then((fwd) => {
         if (fwd.status >= 400) console.error("[Quo] webhook forward failed:", fwd.status, fwd.body.slice(0, 200));
       }).catch((err) => console.error("[Quo] webhook forward error:", (err as Error).message));
       return;
@@ -15325,7 +15329,7 @@ hullWss.on("connection", (ws) => {
 
 httpServer.on("upgrade", (request, socket, head) => {
   const accountUser = sessionUserSync(request as express.Request);
-  if (accountUpgrade(request, socket, head, accountUser)) return;
+  if (accountUpgrade(request, socket, head, accountUser, () => sessionUserSync(request as express.Request))) return;
   if (tenantOwner() && accountUser?.id !== tenantOwner()) { socket.destroy(); return; }
   // Harvey STT: ElevenLabs Scribe v2 realtime is the primary engine; Deepgram
   // Flux is kept as a fallback path (still functional if hit directly).
