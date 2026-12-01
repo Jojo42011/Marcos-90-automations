@@ -46,16 +46,16 @@ assert.doesNotMatch(read('crm-brivity'),/Turn attention into appointments/);
 // A slower response for a previous agent filter must never overwrite the latest filter.
 const crmSource=read('crm-brivity');
 const section=crmSource.slice(crmSource.indexOf('function fmtPoNum('),crmSource.indexOf('function renderTakeAction('));
-const pending=[];const panel={innerHTML:'',addEventListener(){}};
+const pending=[];const panel={innerHTML:'',addEventListener(){},setAttribute(key,value){this[key]=value;}};
 const crm=vm.createContext({URLSearchParams,console,esc:s=>String(s??''),USER_FILTER:null,crmApi:s=>s,
   document:{getElementById:()=>panel},fetch:()=>new Promise(resolve=>pending.push(resolve))});
 vm.runInContext(section,crm);
-crm.renderPipelineOverview();crm.USER_FILTER=['Wesley'];crm.renderPipelineOverview();
+const initial=crm.renderPipelineOverview();assert.equal(crm.renderPipelineOverview(),initial);assert.equal(pending.length,1);assert.equal(panel['aria-busy'],'true');crm.USER_FILTER=['Wesley'];crm.renderPipelineOverview();
 pending[1]({ok:true,json:async()=>({ok:true,agent:'Wesley',notes:[]})});
 await new Promise(resolve=>setImmediate(resolve));
 assert.match(panel.innerHTML,/Wesley/);
 pending[0]({ok:true,json:async()=>({ok:true,agent:'Marco',notes:[]})});
 await new Promise(resolve=>setImmediate(resolve));
-assert.match(panel.innerHTML,/Wesley/);assert.doesNotMatch(panel.innerHTML,/Marco/);
+assert.equal(panel['aria-busy'],'false');assert.match(panel.innerHTML,/Wesley/);assert.doesNotMatch(panel.innerHTML,/Marco/);
 assert.doesNotMatch(crm.poFunnelHTML({steps:[{kind:'people',key:'closed',label:'Closed',count:0}]}),/NaN|Infinity/);
 console.log('Growth UI checks passed: syntax, honest metrics, search/sort, URL safety, account filters, dates, action recovery, and stale-response protection.');

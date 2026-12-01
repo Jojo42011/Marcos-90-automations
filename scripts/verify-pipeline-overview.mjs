@@ -361,6 +361,7 @@ check("Harvey tool + CRM route + Overview UI exist", () => {
   assert(/Views → Close/.test(tools) || /Views→Close/.test(tools) || /Views→Comments/.test(tools));
 });
 
+dial.db.close();
 getTrackerDb().close();
 rmSync(tmp, { recursive: true, force: true });
 

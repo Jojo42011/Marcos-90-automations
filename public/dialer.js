@@ -265,7 +265,7 @@
         ? overview?.lists.find((l) => l.id === listId)?.name || "Contacts"
         : titles[view];
     $("#sectionLabel").textContent = queueId
-      ? "CRM smart queue · opens your phone app"
+      ? "CRM calling queue"
       : currentList()?.kind === "handoff"
         ? "Sent from the CRM · " + fmt(currentList().count) + " contacts"
         : view === "contacts"
@@ -528,7 +528,7 @@
             )
             .join("")
         : '<div class="empty"><p>No upcoming appointments. Book one directly from a contact or a calling session.</p><button data-action="book">Book appointment</button></div>') +
-      '</section><section class="panel full-width"><div class="panel-header"><div><h2>Recent sessions</h2><p>Shared team activity, with outcomes recorded by the caller</p></div><button data-action="start">' +
+      '</section><section class="panel full-width"><div class="panel-header"><div><h2>Recent sessions</h2><p>Sessions and outcomes recorded by the caller</p></div><button data-action="start">' +
       (s ? "Continue your session" : "Start a session") +
       "</button></div>" +
       (overview.sessions.length
@@ -636,7 +636,7 @@
         ? ""
         : '<div class="empty"><h2>No matching contacts</h2><p>' +
           (queueId
-            ? "No shared dialer contacts match " + esc(queueLabel(queueId)) + " with these filters. Choose another queue or change the filters."
+            ? "No dialer contacts match " + esc(queueLabel(queueId)) + " with these filters. Choose another queue or change the filters."
             : "Try another search or choose another calling list.") +
           "</p></div>") +
       '</div><div class="pager"><span>' +
@@ -689,14 +689,14 @@
           esc(notes) +
           "</textarea></label>" +
           (call
-            ? '<label>Outcome<select id="outcome"><option value="">Choose an outcome</option><option value="talked">Talked</option><option value="no_answer">No answer</option><option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option><option value="do_not_call">Do not call</option><option value="appointment_set">Appointment set</option><option value="interrupted">Interrupted / not placed</option></select></label><div class="session-actions"><button class="primary wide" data-action="save-outcome">Save outcome & next</button>'
+            ? '<label>Outcome<select id="outcome"><option value="">Choose an outcome</option><option value="talked">Talked</option><option value="no_answer">No answer</option><option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option><option value="do_not_call">Do not call</option><option value="appointment_set">Appointment set</option><option value="interrupted">Interrupted or not placed</option></select></label><div class="session-actions"><button class="primary wide" data-action="save-outcome">Save outcome & next</button>'
             : '<div class="session-actions"><button class="primary wide" data-action="call" ' +
               (s.status !== "active" || c.dnc ? "disabled" : "") +
-              ">Open phone & log attempt</button>") +
+              ">Log attempt & open phone</button>") +
           '<button data-action="book-current">Book appointment</button><button data-contact="' +
           esc(c.id) +
-          '">Contact details</button></div><p class="hint">Calls open in your phone app. Choose the same line there. Appointment set moves the contact to your Appointments group and off this calling list; the CRM record stays.</p>'
-        : '<div class="empty"><h2>Queue complete</h2><p>End this session to save your team summary.</p></div>') +
+          '">Contact details</button></div><p class="hint">Choose the session’s business line in your phone app. Saving “Appointment set” moves this contact from the calling list to Appointments.</p>'
+        : '<div class="empty"><h2>Queue complete</h2><p>End the session to save its summary.</p></div>') +
       '<div class="session-foot"><button data-session-action="' +
       (s.status === "paused" ? "resume" : "pause") +
       '" ' +
