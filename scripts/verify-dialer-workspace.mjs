@@ -189,6 +189,16 @@ try {
   );
   await api("/sessions/" + session.id + "/action", { action: "end" });
   if(!process.argv.includes('--serve')){
+    const legacy = { ...c, id: "fixture-ownerless", ownerId: "", assignedTo: "wesley" };
+    store.put("contact", legacy);
+    store.put("note", {id:"fixture-ownerless-note",contactId:legacy.id,text:"private fixture"});
+    for (const owner of ["marco","wesley"]) {
+      const view = store.forOwner(owner);
+      assert.equal(view.get("contact",legacy.id),undefined);
+      assert.equal(view.get("note","fixture-ownerless-note"),undefined);
+      assert(!view.contacts().some(row => row.id === legacy.id));
+    }
+    assert.deepEqual(store.get("contact",legacy.id),legacy);
     store.import('Name,Phone\nOther owner,5125550199','wesley','Private owner fixture','',true);
     const foreign=store.contacts().find(c=>c.ownerId==='wesley');
     store.queue('wesley',{id:'foreign-note',type:'note',contactId:foreign.id,notes:'Other worker only',actorId:'marco'});

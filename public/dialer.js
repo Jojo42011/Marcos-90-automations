@@ -66,6 +66,7 @@
     contactTotal = 0,
     selected = new Set(),
     activeContact = null,
+    contactHistory = [],
     notes = "",
     noteDrafts = new Map(),
     weekOffset = 0,
@@ -120,7 +121,7 @@
   };
   const fromLineLabel = (s) => {
     const line = numberData.numbers.find((n) => n.id === s.lineId);
-    if (!line) return "Default phone app";
+    if (!line) return s.lineId ? "Selected number unavailable" : "Default phone app";
     return line.number || line.label || "Default phone app";
   };
   /* Mojo sheet: every selected field stays visible. Empty values stay blank —
@@ -159,7 +160,7 @@
   }
   function mojoProfileHTML(c, opts = {}) {
     const from = opts.fromLine || "";
-    const phone = c.phone
+    const phone = c.dnc ? '<strong>Do not call</strong>' : c.phone
       ? '<a class="mojo-phone" href="tel:' +
         esc(c.phone.replace(/[^\d+]/g, "")) +
         '">' +
@@ -196,7 +197,7 @@
       '<div class="mojo-row"><dt>Source</dt><dd>' +
       esc(c.source || "Unknown") +
       "</dd></div></dl>" +
-      factsHTML(c, !!opts.allFields) +
+      (opts.detail ? factsHTML(c, !!opts.allFields) : "<details><summary>Property details</summary>" + factsHTML(c, false) + "</details>") +
       "</div>"
     );
   }
@@ -348,6 +349,9 @@
       noteDrafts.set(activeContact.id, notes);
     }
   }
+  document.addEventListener("input", event => {
+    if (event.target.id === "callNotes") saveNotes();
+  });
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
@@ -559,7 +563,12 @@
         "/contacts/" + encodeURIComponent(s.queue[s.position]),
       );
       if (serial !== requestSerial) return;
-      activeContact = c.contact;
+      activeContact = {...c.contact, localTimeline:c.localTimeline === true};
+      contactHistory = [
+        ...(c.notes || []).map(n => ({at:n.at, title:"Note", body:n.text})),
+        ...(c.calls || []).map(call => ({at:call.endedAt || call.startedAt,
+          title:"Call � " + (call.outcome || "In progress").replace(/_/g," "), body:call.notes})),
+      ];
       notes = noteDrafts.get(activeContact.id) || "";
     } else activeContact = null;
     $("#workspace").innerHTML =
@@ -652,6 +661,10 @@
       ">Next</button></div></div></section>" +
       (s ? sessionPanel(s) : "") +
       "</div>";
+    if (activeContact) {
+      const panel = $("#sessionHistory");
+      if (panel?.dataset.timeline === "true") loadConversation(panel,activeContact.crmId,contactHistory);
+    }
     bulk();
   }
   function bulk() {
@@ -670,6 +683,23 @@
           '<button data-action="start-selected">Start session</button></div>'
         : "";
   }
+  function historyHTML(items) {
+    return items.filter(i => Number.isFinite(Date.parse(i.at)))
+      .sort((a,b) => Date.parse(b.at)-Date.parse(a.at)).slice(0,6)
+      .map(i => '<article class="note"><strong>'+esc(i.title)+'</strong><small>'+esc(date(i.at)+" "+time(i.at))+
+        '</small>'+ (i.body ? '<p>'+esc(i.body)+'</p>' : '') + '</article>').join("");
+  }
+  async function loadConversation(panel, id, recorded) {
+    try {
+      const response = await fetch("/api/crm/lead/"+encodeURIComponent(id)+"/timeline");
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      const messages = data.items.filter(i => ["text","email","note"].includes(i.category));
+      panel.innerHTML = historyHTML([...recorded,...messages]) || "No recorded conversation or notes.";
+    } catch {
+      panel.innerHTML = historyHTML(recorded) + '<p>CRM conversation unavailable.</p>';
+    }
+  }
   function sessionPanel(s) {
     const c = activeContact,
       call = overview.calls.find((c) => c.id === s.currentCall);
@@ -684,7 +714,8 @@
       Math.min(100, (s.position / s.queue.length) * 100) +
       '%"></i></div>' +
       (c
-        ? mojoProfileHTML(c, { fromLine: fromLineLabel(s) }) +
+        ? '<p>Assigned business number: '+esc(numberData.assignments?.find(a=>a.id===overview.actor.id)?.number || "Unassigned")+'</p>'+
+          mojoProfileHTML(c, { fromLine: fromLineLabel(s) }) +
           '<label>Call notes<textarea id="callNotes" placeholder="Motivation, timeline, next step…">' +
           esc(notes) +
           "</textarea></label>" +
@@ -692,10 +723,12 @@
             ? '<label>Outcome<select id="outcome"><option value="">Choose an outcome</option><option value="talked">Talked</option><option value="no_answer">No answer</option><option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option><option value="do_not_call">Do not call</option><option value="appointment_set">Appointment set</option><option value="interrupted">Interrupted / not placed</option></select></label><div class="session-actions"><button class="primary wide" data-action="save-outcome">Save outcome & next</button>'
             : '<div class="session-actions"><button class="primary wide" data-action="call" ' +
               (s.status !== "active" || c.dnc ? "disabled" : "") +
-              ">Open phone & log attempt</button>") +
+              '>Open phone & log attempt</button><button data-action="save-session-note">Save note</button>') +
           '<button data-action="book-current">Book appointment</button><button data-contact="' +
           esc(c.id) +
           '">Contact details</button></div><p class="hint">Calls open in your phone app. Choose the same line there. Appointment set moves the contact to your Appointments group and off this calling list; the CRM record stays.</p>'
+          + '<h3>Recent conversation &amp; notes</h3><section id="sessionHistory" data-timeline="'+c.localTimeline+'">'+
+            (historyHTML(contactHistory) || (c.localTimeline ? "Loading conversation." : "No shared notes or calls."))+'</section>'
         : '<div class="empty"><h2>Queue complete</h2><p>End this session to save your team summary.</p></div>') +
       '<div class="session-foot"><button data-session-action="' +
       (s.status === "paused" ? "resume" : "pause") +
@@ -1575,6 +1608,22 @@
         const d = await api("/sessions/" + mySession().id + "/calls", {});
         location.href = "tel:" + d.call.phone.replace(/[^+\d]/g, "");
         await refresh();
+        return;
+      }
+      if (action === "save-session-note") {
+        saveNotes();
+        if (!notes.trim()) throw Error("Enter a note first.");
+        const id = activeContact.id;
+        const submitted = notes;
+        el.disabled = true;
+        await api("/contacts/" + encodeURIComponent(id) + "/notes", { text: submitted });
+        if (noteDrafts.get(id) === submitted) noteDrafts.delete(id);
+        if (activeContact?.id === id && $("#callNotes")?.value === submitted) {
+          notes = "";
+          $("#callNotes").value = "";
+        }
+        await refresh();
+        toast("Note saved.");
         return;
       }
       if (action === "save-outcome") {
