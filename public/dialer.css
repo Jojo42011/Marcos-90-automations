@@ -1246,3 +1246,10 @@ td {
 }
 
 :root,[data-theme="dark"]{--d-accent:var(--accent,#a92028);--d-selected:color-mix(in srgb,var(--accent,#a92028) 12%,var(--d-panel))}.primary{color:#fff}.bar{background:var(--accent,#a92028)}
+
+@media (max-width: 600px) {
+  .session-actions {grid-template-columns: repeat(2, minmax(0, 1fr))}
+  .session-actions button, .session-foot button, .session-panel select {min-height: 44px}
+  .session-foot {flex-wrap: wrap; gap: 8px}
+  .session-panel .hint {font-size: 12px; line-height: 1.5}
+}
