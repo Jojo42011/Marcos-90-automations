@@ -75,6 +75,7 @@ export interface SellerDialMetrics {
 }
 
 export interface PipelineOverview {
+  socialPending: boolean;
   ok: true;
   agent: string | null;
   agents: string[];
@@ -106,13 +107,13 @@ const BUYER_PEOPLE_STEPS: Array<{
 }> = [
   {
     key: "appt_set",
-    label: "Appt set",
+    label: "Appointment set",
     minRank: 0,
     trackerStages: ["appointment_set", "appointment_show", "actively_showing", "under_contract", "closed"],
   },
   {
     key: "appt_show",
-    label: "Appt show",
+    label: "Appointment attended",
     minRank: 1,
     trackerStages: ["appointment_show", "actively_showing", "under_contract", "closed"],
   },
@@ -124,7 +125,7 @@ const BUYER_PEOPLE_STEPS: Array<{
   },
   {
     key: "contract",
-    label: "U/C",
+    label: "Under contract",
     minRank: 4,
     trackerStages: ["under_contract", "closed"],
   },
@@ -578,6 +579,7 @@ function countBuyerPeopleSteps(
 export async function buildPipelineOverview(opts: {
   agent?: string | null;
   sellerWindow?: string | null;
+  localOnly?: boolean;
 }): Promise<PipelineOverview> {
   const filter = parseAgentFilter(opts.agent);
   const allTracker = listTrackerRecords({});
@@ -585,7 +587,7 @@ export async function buildPipelineOverview(opts: {
   const leads = await listAllLeads();
   const includeSocial = socialAllowedForAgentFilter(filter);
   const social = includeSocial
-    ? await socialTop()
+    ? (opts.localOnly ? {views:null,comments:null,note:null} : await socialTop())
     : {
         views: null,
         comments: null,
@@ -675,6 +677,7 @@ export async function buildPipelineOverview(opts: {
 
   return {
     ok: true,
+    socialPending: !!opts.localOnly && includeSocial,
     agent: agentLabel,
     agents: filter,
     buyers: {

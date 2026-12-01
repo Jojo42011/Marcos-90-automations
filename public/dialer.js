@@ -528,7 +528,7 @@
             )
             .join("")
         : '<div class="empty"><p>No upcoming appointments. Book one directly from a contact or a calling session.</p><button data-action="book">Book appointment</button></div>') +
-      '</section><section class="panel full-width"><div class="panel-header"><div><h2>Recent sessions</h2><p>Shared team activity, with outcomes recorded by the caller</p></div><button data-action="start">' +
+      '</section><section class="panel full-width"><div class="panel-header"><div><h2>Recent sessions</h2><p>Sessions and outcomes recorded by the caller</p></div><button data-action="start">' +
       (s ? "Continue your session" : "Start a session") +
       "</button></div>" +
       (overview.sessions.length
@@ -636,7 +636,7 @@
         ? ""
         : '<div class="empty"><h2>No matching contacts</h2><p>' +
           (queueId
-            ? "No shared dialer contacts match " + esc(queueLabel(queueId)) + " with these filters. Choose another queue or change the filters."
+            ? "No dialer contacts match " + esc(queueLabel(queueId)) + " with these filters. Choose another queue or change the filters."
             : "Try another search or choose another calling list.") +
           "</p></div>") +
       '</div><div class="pager"><span>' +

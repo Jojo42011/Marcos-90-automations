@@ -1291,6 +1291,11 @@
   [data-theme="dark"] .ta-card{background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line)}
   [data-theme="dark"] .me .av{background:var(--surface-2);color:var(--text-2)}
   [data-theme="dark"] #brvBanner>div{border-color:var(--warn-line)!important}
+@media(max-width:600px){
+  .topbar .brand{min-width:0;flex:0 0 auto}.topbar .brand .wm{display:none}
+  .topbar{gap:8px;padding-inline:8px}.topbar .search{flex:1 1 6em;min-width:44px}
+  .topbar .search input{min-width:0;width:100%}.topbar-right{min-width:0;gap:5px}
+}
 </style>
 
 <header class="topbar">
@@ -1344,19 +1349,19 @@
         <button class="pill-btn ghost po-refresh" id="poRefreshBtn" title="Refresh">Refresh</button>
       </div>
     </div>
-    <div class="po-grid" id="pipeOverview">
-      <div class="po-card"><div class="po-empty" aria-hidden="true"></div></div>
+    <div class="overview-workspace"><div class="po-grid" id="pipeOverview" aria-busy="true">
+      <div class="pipeline-pending" role="status">Loading buyer and seller totals…</div>
     </div>
     <section class="overview-alerts" aria-label="Notifications">
-      <div class="oa-head"><div><h2>Notifications <span id="oaCount"></span></h2><p>Replies, follow-ups and updates worth your attention.</p></div><button type="button" id="oaRefresh">Refresh</button></div>
+      <div class="oa-head"><div><h2>Notifications <span id="overviewAlertCount"></span></h2></div></div>
       <div class="oa-tabs" id="oaTabs" role="group" aria-label="Filter notifications"><button type="button" data-alert="all" class="on" aria-pressed="true">All</button><button type="button" data-alert="reply" aria-pressed="false">Replies</button><button type="button" data-alert="task" aria-pressed="false">Follow-ups</button><button type="button" data-alert="update" aria-pressed="false">Updates</button></div>
-      <div id="oaStatus" role="status"></div><div id="oaList"></div>
-    </section>
+      <div id="oaStatus" role="status">Loading notifications…</div><div id="oaList"></div>
+    </section></div>
   </div></section>
 
   <!-- MESSAGES -->
   <section class="view" id="view-messages">
-    <div class="mc-heading"><h1>Message Center</h1><span class="mc-heading-context">Conversations across your channels</span></div>
+    <div class="mc-heading"><h1>Message Center</h1><span class="mc-heading-context">SMS, email and direct messages</span></div>
     <div class="mc-workspace">
     <aside class="mc-channels" aria-label="Message channels"><div class="mc-section-label">Workspace</div>
       <!-- Channel split: social DMs (Instagram/TikTok) are a different kind of
@@ -1886,7 +1891,7 @@ function poCardHTML(side){
   if(!side)return '<div class="po-card"><div class="po-empty">Pipeline data unavailable.</div></div>';
   return '<section class="po-card" data-side="'+sideKey+'" aria-label="'+(sideKey==='seller'?'Sellers':'Buyers')+'"><div class="po-card-head"><div><h3>'+(sideKey==='seller'?'Seller pipeline':'Buyer pipeline')+'</h3><span class="po-sub">'+esc(side.subtitle||'')+'</span></div>'+(sideKey==='seller'?poWindowHTML(side):'<span class="po-side-icon" aria-hidden="true">↗</span>')+'</div>'+
     '<div class="po-summary">'+[['all','Tracker contacts',side.inPipeline],['unstaged','Need a stage',side.unstaged],['closed','Closed',side.closed]].map(function(x){return '<button type="button" data-po-meta="'+x[0]+'"><strong>'+esc(fmtPoNum(x[2]))+'</strong><span>'+x[1]+' ↗</span></button>';}).join('')+'</div>'+poFunnelHTML(side)+
-    '<div class="po-next"><div><strong>'+(side.unstaged>0?esc(fmtPoNum(side.unstaged))+' contacts need a next step':'Keep your next conversations moving')+'</strong>'+(side.unstaged>0?'Assign a stage so these contacts are visible in your pipeline.':'Open your contacts to review the next follow-up.')+'</div><button type="button" data-po-meta="'+(side.unstaged>0?'unstaged':'all')+'">'+(side.unstaged>0?'Review unstaged':'Open Tracker')+' →</button></div></section>';
+    '<div class="po-next"><div><strong>'+(side.unstaged>0?esc(fmtPoNum(side.unstaged))+' contacts need a next step':'Review contacts')+'</strong>'+(side.unstaged>0?'Assign a stage so these contacts are visible in your pipeline.':'Open your contacts to review the next follow-up.')+'</div><button type="button" data-po-meta="'+(side.unstaged>0?'unstaged':'all')+'">'+(side.unstaged>0?'Review unstaged':'Open Tracker')+' →</button></div></section>';
 }
 var PIPE_OVERVIEW=null;
 var PO_REQUEST=0;
@@ -1938,29 +1943,48 @@ function renderPipelineOverview(){
   var el=document.getElementById("pipeOverview");
   if(!el) return;
   bindPipelineOverviewClicks(el);
-  var request=++PO_REQUEST;
+
   /* null = All; [] = no agents checked (must not fall back to All / Marco's totals). */
   var agent=USER_FILTER==null?"":(USER_FILTER.length?USER_FILTER.join(","):"__none__");
   var qp=new URLSearchParams();
   if(agent) qp.set("agent",agent);
   qp.set("sellerWindow",PO_WINDOW);
   var q="?"+qp.toString();
-  el.innerHTML='<div class="po-card"><div class="po-empty" role="status">Loading your pipelines…</div></div>';
-  fetch(crmApi("/api/crm/pipeline-overview"+q),{headers:{Accept:"application/json"}})
-    .then(function(r){ return r.ok?r.json():null; })
-    .then(function(d){
+  if(el._pending && el._query===q)return el._pending;
+  var request=++PO_REQUEST;
+  if(el._query!==q || !PIPE_OVERVIEW){
+    el.innerHTML='<div class="pipeline-pending" role="status">Loading buyer and seller totals…</div>';
+    PIPE_OVERVIEW=null;
+  }
+  el._query=q;
+  el.setAttribute('aria-busy','true');
+  async function load(localOnly){
+    const r=await fetch(crmApi("/api/crm/pipeline-overview"+q+(localOnly?"&localOnly=1":"")),{headers:{Accept:"application/json"}});
+    if(!r.ok)throw Error();
+    const d=await r.json();
+    if(!d.ok)throw Error();
+    if(request!==PO_REQUEST)return;
+    PIPE_OVERVIEW=d;
+    if(!localOnly && el.querySelector('[data-side="buyer"] .po-metrics')){
+      const template=document.createElement("template");
+      template.innerHTML=poFunnelHTML(d.buyers);
+      el.querySelector('[data-side="buyer"] .po-metrics').replaceChildren(...template.content.querySelector(".po-metrics").childNodes);
+      return;
+    }
+    el.innerHTML='<span class="po-selection">Tracker pipelines · '+esc(d.agent||'Selected team')+'</span>'+poCardHTML(d.buyers)+poCardHTML(d.sellers);
+    el.setAttribute('aria-busy','false');
+  }
+  el._pending=(async function(){
+    try{
+      await load(true);
+      if(request===PO_REQUEST && PIPE_OVERVIEW.socialPending)await load(false);
+    }catch(_){
       if(request!==PO_REQUEST)return;
-      if(!d||!d.ok){
-        el.innerHTML='<div class="po-card"><div class="po-empty">Pipeline overview unavailable.</div></div>';
-        return;
-      }
-      PIPE_OVERVIEW=d;
-      el.innerHTML='<span class="po-selection">Tracker pipelines · '+esc(d.agent||'Selected team')+'</span>'+poCardHTML(d.buyers)+poCardHTML(d.sellers);
-    })
-    .catch(function(){
-      if(request!==PO_REQUEST)return;
-      el.innerHTML='<div class="po-card"><div class="po-empty">Could not load pipeline overview.</div></div>';
-    });
+      if(!PIPE_OVERVIEW)el.innerHTML='<p class="pipeline-pending" role="status">Pipeline totals unavailable. Use Refresh to retry.</p>';
+      else if(!el.querySelector('.po-warning'))el.insertAdjacentHTML('beforeend','<p class="po-warning" role="status">Some metrics could not be refreshed.</p>');
+    }finally{if(request===PO_REQUEST){el.setAttribute('aria-busy','false');el._pending=null;}}
+  })();
+  return el._pending;
 }
 function renderTakeAction(){ renderPipelineOverview(); if(window.refreshOverviewAlerts)window.refreshOverviewAlerts(); }
 function renderFeed(){ /* Overview replaced the activity feed. */ }
@@ -4086,9 +4110,7 @@ document.getElementById("poRefreshBtn").addEventListener("click",function(e){
   e.stopPropagation();
   var btn=e.currentTarget; if(btn.classList.contains("spinning"))return;
   btn.classList.add("spinning");
-  renderPipelineOverview();
-  if(window.refreshOverviewAlerts)window.refreshOverviewAlerts();
-  setTimeout(function(){ btn.classList.remove("spinning"); crmToast("Overview refreshed"); },450);
+  Promise.allSettled([renderPipelineOverview(),window.refreshOverviewAlerts?.()]).finally(function(){btn.classList.remove("spinning");});
 });
 
 /* ===== LIVE DATA ===== */
@@ -4254,6 +4276,7 @@ async function applyLive(body,brv,opts){
     .filter(c=>!(c.channel==="sms"&&c.phone&&quoKeys[phoneKeyOf(c.phone)]));
   CONVOS=convos.concat(quoConvos)
     .sort((a,b)=>String(b.at||"").localeCompare(String(a.at||"")));
+  window.repaintOverviewAlerts?.();
   // Load the send-later queue too, so the SCHEDULED tab shows its pending
   // count without having to open it first.
   loadScheduled();

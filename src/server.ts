@@ -11673,7 +11673,7 @@ app.get("/api/crm/pipeline-overview", async (req, res) => {
     const { buildPipelineOverview } = await import("./core/pipelineOverview.js");
     const agent = typeof req.query.agent === "string" ? req.query.agent : null;
     const sellerWindow = typeof req.query.sellerWindow === "string" ? req.query.sellerWindow : null;
-    res.json(await buildPipelineOverview({ agent, sellerWindow }));
+    res.json(await buildPipelineOverview({ agent, sellerWindow, localOnly:req.query.localOnly==="1" }));
   } catch (err) {
     console.warn("[pipeline-overview]", err);
     res.status(500).json({ ok: false, error: "pipeline overview unavailable" });

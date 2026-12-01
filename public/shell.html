@@ -370,7 +370,7 @@ function initShell(){
  document.getElementById("collapse").onclick = function(){ setCollapsed(true); };
  document.getElementById("reopen").onclick = function(){ setCollapsed(false); };
  document.addEventListener("keydown", function(e){ if((e.metaKey||e.ctrlKey) && e.key==="\\"){ e.preventDefault(); setCollapsed(!shell.classList.contains("collapsed")); } });
- try{ if(localStorage.getItem("shell_collapsed")==="1") shell.classList.add("collapsed"); }catch(_){}
+ try{ const preference=localStorage.getItem("shell_collapsed"); if(preference==="1" || (preference===null && matchMedia("(max-width:640px)").matches)) shell.classList.add("collapsed"); }catch(_){}
 
 
  nav.addEventListener("click", function(e){ var it=e.target.closest(".nav-item"); if(it) activate(it.getAttribute("data-key")); });
