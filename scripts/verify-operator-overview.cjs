@@ -68,6 +68,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await d.getByText(/No dialer contacts match/).waitFor();
  assert.equal(await d.locator('#startButton').isDisabled(),true);
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-dialer-'+width+'.png')});
+ if(await page.locator('#reopen').isVisible())await page.locator('#reopen').click();
  await page.locator('.nav-item[data-key="crm"]').click();
  await f.getByRole('button',{name:'Back to People'}).click();
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
