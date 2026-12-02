@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { inboundOwner } from "./quo-inbound-preview.mjs";
+const active = new Set(["owner-a", "owner-b"]);
+const cutover = "2026-12-02T12:00:00Z";
+const prior = {workspaceId:"org-test", phoneNumberId:"line-two", ownerId:"owner-a", verified:true, startsAt:"2020-01-01T00:00:00Z", endsAt:cutover};
+const next = {...prior, ownerId:"owner-b", startsAt:cutover, endsAt:null};
+const retained = {...prior, phoneNumberId:"line-one", endsAt:null};
+const grants = [prior, next, retained];
+const event = {workspaceId:"org-test", phoneNumberId:"line-two", createdAt:cutover, direction:"incoming"};
+const resolve = (overrides = {}, bindings = grants) => inboundOwner({...event,...overrides}, bindings, active);
+assert.equal(resolve(), "owner-b");
+assert.equal(resolve({createdAt:"2026-12-02T11:59:59Z"}), "owner-a");
+assert.equal(resolve({phoneNumberId:"line-one"}), "owner-a");
+for (const overrides of [{phoneNumberId:""}, {workspaceId:"other"}, {direction:"outgoing"}, {createdAt:"invalid"}]) assert.equal(resolve(overrides), null);
+for (const bindings of [[next,next], [{...next,verified:false}], [{...next,ownerId:"inactive"}], []]) assert.equal(resolve({},bindings), null);
+console.log("11 synthetic inbound policy assertions passed");
