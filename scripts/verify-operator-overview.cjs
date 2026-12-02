@@ -24,6 +24,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  const page=await browser.newPage({viewport:{width,height:900}});
  await page.context().addCookies([{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
  await page.route('**/*',r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
+ if(process.env.PREVIEW_THEME)await page.route('**/api/account/preferences',r=>r.fulfill({json:{preferences:{theme:process.env.PREVIEW_THEME,accent:'#a92028',density:'comfortable',fontSize:14,reducedMotion:true}}}));
  await page.route('**/api/auth/me',r=>r.fulfill({json:{user:{id:'review-agent',name:'Jordan Lee',role:'agent'}}}));
  let unblock, release; const hold=new Promise(r=>unblock=r), brief=new Promise(r=>release=r);
  await page.route('**/api/dashboard/data?*',async r=>{await hold;await r.continue()});
