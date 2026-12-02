@@ -196,6 +196,10 @@ function ContactActions({row, facts}: {row: Row; facts: DeskFacts}) {
   </HStack>;
 }
 
+function displaySource(value: unknown) {
+  return typeof value === "string" ? value.replace(/[_-]+/g," ").replace(/\bimporter\b/gi,"import").replace(/^./,c=>c.toUpperCase()) : "";
+}
+
 function Fact({title, value}: {title: string; value: string}) {
   return <VStack gap={1}><Text type="supporting" color="secondary">{title}</Text><Text weight="semibold">{value}</Text></VStack>;
 }
@@ -220,6 +224,7 @@ function Qualification({lead, record}: {lead: Row; record: Row}) {
   ];
   return <>{sections.filter(section => section.show).map(section => {
     const fields = section.values.filter(([,v]) => v != null && v !== "");
+    if (!fields.length) return null;
     return <Section key={section.title}><VStack gap={3}><Heading level={2}>{section.title}</Heading>
       {fields.length ? <HStack gap={6} wrap="wrap">{fields.map(([k,v]) => <Fact key={k} title={k} value={String(v)} />)}</HStack> :
         <Text color="secondary">No details recorded.</Text>}</VStack></Section>;
@@ -414,8 +419,8 @@ function People({ snapshot }: { snapshot: any }) {
   };
   const columns = [
     { key:"name", header:"Person", renderCell:(r: Row) => <VStack gap={1}>
-      <HStack><Button variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
-      <Text type="supporting">{[r.crmIntent && label(r.crmIntent),r.source].filter(Boolean).join(" · ") || "Source not recorded"}</Text>
+      <HStack><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
+      <Text type="supporting">{[r.crmIntent && label(r.crmIntent),displaySource(r.source)].filter(Boolean).join(" · ") || "Source not recorded"}</Text>
       <Text type="supporting" color="secondary">{r.assignedUserName || "Unassigned"}</Text></VStack> },
     { key:"stage", header:"Stage", renderCell:(r: Row) => <VStack gap={1}>
       <HStack><Selector label={"Stage for " + r.name} isLabelHidden variant="ghost"
@@ -436,7 +441,8 @@ function People({ snapshot }: { snapshot: any }) {
     { key:"next", header:"Next step", renderCell:(r: Row) => {
       const schedule = followUps.schedules?.get(r.id);
       const next = [schedule?.task,schedule?.appointment].filter((t): t is Row => Boolean(t)).sort((a,b)=>+dueAt(a)-+dueAt(b))[0];
-      return <VStack gap={1}><Text weight="semibold">{next?.title || (followUps.schedules ? "None scheduled" : "Unavailable")}</Text>
+      if (!next) return <Text type="supporting" color="secondary">{followUps.schedules ? "No follow-up scheduled" : "Schedule not loaded"}</Text>;
+      return <VStack gap={1}><Text weight="semibold">{next.title || label(next.type)}</Text>
         {next && <Text type="supporting" color="secondary">{dueCue(next)}</Text>}</VStack>;
     }},
     { key:"actions", header:"", renderCell:(r: Row) => {
@@ -459,7 +465,7 @@ function People({ snapshot }: { snapshot: any }) {
       padding={4}
       header={
         <LayoutHeader hasDivider>
-          <VStack gap={3}>
+          <div className="people-tools"><VStack gap={3}>
             <HStack hAlign="between" vAlign="center" wrap="wrap">
               <VStack gap={2}>
                 <Heading level={1}>
@@ -570,7 +576,7 @@ function People({ snapshot }: { snapshot: any }) {
               </HStack>
             ) : null}
           </VStack>
-        </LayoutHeader>
+        </div></LayoutHeader>
       }
       content={
         <LayoutContent>
@@ -585,7 +591,7 @@ function People({ snapshot }: { snapshot: any }) {
             {(scope === "due" || scope === "overdue") && !followUps.schedules && <Notice>Task dates are unavailable. Use Refresh to retry.</Notice>}
             {error ? <Notice>{error}</Notice> : null}
             {narrow ? rows.slice((current - 1) * 25, current * 25).map((r: Row) => (
-              <VStack key={r.id} gap={3}>
+              <VStack key={r.id} gap={2}>
                 <HStack hAlign="between" vAlign="start" wrap="wrap">{columns[0].renderCell(r)}{columns[1].renderCell(r)}</HStack>
                 <HStack gap={6} wrap="wrap">
                   <VStack gap={1}><Text type="supporting" color="secondary">Next step</Text>{columns[3].renderCell(r)}</VStack>
@@ -808,7 +814,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
               <Text>{lead.address || "Not provided"}</Text>
             </MetadataListItem>
             <MetadataListItem label="Source">
-              <Text>{lead.source || "Unknown"}</Text>
+              <Text>{displaySource(lead.source) || "Unknown"}</Text>
             </MetadataListItem>
             <MetadataListItem label="Assigned to">
               <Text>{lead.assignedUserName || "Unassigned"}</Text>
@@ -970,7 +976,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                   onClick={() => bridge.openPeople()}
                 />
               </HStack>
-              <HStack gap={6} vAlign="center" wrap="wrap">
+              <header className="person-masthead">
                 <HStack gap={4} vAlign="center">
                   <Avatar
                     name={lead.name || "Unnamed contact"}
@@ -982,7 +988,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                       {lead.name || "Unnamed contact"}
                     </Heading>
                     <Text color="secondary">
-                      {[lead.crmIntent && label(lead.crmIntent),lead.source,lead.assignedUserName || "Unassigned"].filter(Boolean).join(" · ")}
+                      {[lead.crmIntent && label(lead.crmIntent),displaySource(lead.source),lead.assignedUserName || "Unassigned"].filter(Boolean).join(" · ")}
                     </Text>
                   </VStack>
                 </HStack>
@@ -991,17 +997,17 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                   <Button label="Edit contact" onClick={openEdit} />
                   <Button
                     label="Schedule appointment"
-                    variant="primary"
+                    variant="secondary"
                     onClick={() => setSchedule("appointment")}
                   />
                 </HStack>
-              </HStack>
-              <HStack gap={6} wrap="wrap">
+              </header>
+              <div className="person-priorities">
                 <VStack gap={1}><Text type="supporting" color="secondary">Pipeline stage</Text><Text weight="semibold">{stageText(lead, snapshot.stageOptions)}</Text></VStack>
                 <Fact title="Last touch" value={latest ? latest.title + " · " + date(latest.at) : followUps.metrics ? "No recorded touch" : "Unavailable"} />
-                <VStack gap={2}><Fact title="Next task" value={scheduleText(scheduled?.task, Boolean(followUps.schedules))} /><Button label="Add follow-up" size="sm" variant="ghost" onClick={() => setSchedule("call")} /></VStack>
+                <VStack gap={2}><Fact title="Next task" value={scheduleText(scheduled?.task, Boolean(followUps.schedules))} /><Button label="Add follow-up" size="sm" variant="primary" onClick={() => setSchedule("call")} /></VStack>
                 <Fact title="Upcoming appointment" value={upcomingShowing ? [showing.address,date(showing.scheduledAt)].filter(Boolean).join(" · ") : scheduleText(scheduled?.appointment, Boolean(followUps.schedules))} />
-              </HStack>
+              </div>
             </VStack>
           </LayoutHeader>
         }
@@ -1019,8 +1025,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
               {loading ? <Notice>Loading contact history…</Notice> : null}
               {tab === "activity" ? (
                 <>
-                  <Qualification lead={lead} record={record} />
-                  <Section>
+                  <div className="person-workspace"><article className="person-history"><Section>
                     <VStack gap={5}>
                       <HStack hAlign="between" vAlign="center" wrap="wrap">
                         <Heading level={2}>Conversation & activity</Heading>
@@ -1049,7 +1054,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                       </HStack>
                       {historyError ? <Notice>Contact history could not load.</Notice> : loading && !shown.length ? <Notice>Loading contact history.</Notice> : shown.length ? (
                         shown.slice(0, visibleCount).map((item: Row, index: number) => (
-                          <VStack key={item.id} gap={2} paddingBlock={2}>
+                          <div key={item.id} className="person-event">
                             {(index === 0 || new Date(item.at).toDateString() !== new Date(shown[index-1].at).toDateString()) && <Heading level={3}>{new Date(item.at).toLocaleDateString(undefined, {weekday:"short",month:"short",day:"numeric",year:"numeric"})}</Heading>}
                             <HStack hAlign="between" wrap="wrap">
                               <Text weight="semibold">
@@ -1071,8 +1076,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                                 {item.author}
                               </Text>
                             ) : null}
-                            <Divider />
-                          </VStack>
+                            </div>
                         ))
                       ) : (
                         <Text color="secondary">
@@ -1084,7 +1088,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                       ) : null}
                     </VStack>
                   </Section>
-                  {harvey}
+                  </article><aside className="person-context"><Section><VStack gap={3}><Heading level={2}>Contact summary</Heading>{lead.phone && <Fact title="Phone" value={lead.phone}/>} {lead.email && <Fact title="Email" value={lead.email}/>}<Fact title="Source" value={displaySource(lead.source) || "Unknown"}/></VStack></Section><Qualification lead={lead} record={record} />{harvey}</aside></div>
                 </>
               ) : null}
               {tab === "notes" ? (
