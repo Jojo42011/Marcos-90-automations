@@ -25,13 +25,13 @@
       .person-priorities{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1.2rem;padding:1rem 1.15rem;background:color-mix(in srgb,currentColor 5%,transparent);border-radius:.75rem}
       .person-priorities>*,.person-context>*{min-width:0;overflow-wrap:anywhere}
       .person-workspace{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(15rem,1fr);gap:1.25rem;align-items:start}
-      .person-context{display:grid;gap:1rem}
+      .person-context{display:grid;gap:.75rem}.person-context>*{border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:.65rem;padding:.8rem;background:color-mix(in srgb,currentColor 3%,transparent)}.person-history{min-width:0}.person-workspace{max-width:82rem;margin-inline:auto;width:100%} #root table td:first-child button{font-weight:700;padding-inline:0} #root table td:nth-child(2) [role=combobox]{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:.4rem}
       .person-event{position:relative;display:grid;gap:.28rem;padding:.45rem .7rem .55rem 1.05rem;border-inline-start:2px solid color-mix(in srgb,currentColor 18%,transparent);overflow-wrap:anywhere;max-width:72ch}
       .person-event:before{content:"";position:absolute;left:-.23rem;top:.85rem;width:.35rem;height:.35rem;border-radius:50%;background:currentColor}
       .person-event h3{font-size:.85rem;margin-block:0 .4rem}
       .people-tools{padding:.65rem .3rem}
       #root table th{text-align:start;font-weight:600}
-      #root table td{padding-block:.7rem;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent)}
+      #root table td{padding-block:.28rem;vertical-align:middle;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent)}
       #root table tbody tr:hover{background:color-mix(in srgb,currentColor 4%,transparent)}
       @media(max-width:760px){.person-workspace{grid-template-columns:minmax(0,1fr)}.person-priorities{grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}.person-masthead{align-items:start}.person-history{min-width:0}}
     </style>

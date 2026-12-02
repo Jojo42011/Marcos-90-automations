@@ -58,6 +58,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await crm.locator('.rail [data-view="people"]').click();
  const f=crm.frameLocator('iframe[title="People and contact profiles"]');
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
+ await f.getByText('No follow-up scheduled',{exact:true}).first().waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-people-'+width+'.png')});
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).click();
  await f.getByText('Reviewed the short list of homes.',{exact:true}).waitFor();
@@ -81,6 +82,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await page.locator('.nav-item[data-key="crm"]').click();
  await f.getByRole('button',{name:'Back to People'}).click();
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
+ await f.getByText('No follow-up scheduled',{exact:true}).first().waitFor();
  console.log(width,'shell deep link, single startup module, identity, independent pipeline, pending feed, delayed brief, follow-up, empty queue and retained profile passed');
  await page.route('**/api/account/social-connection',r=>r.fulfill({json:{available:true,connected:['instagram']}}));
  await page.route('**/api/account/social-connection?platform=tiktok',r=>r.fulfill({json:{url:'https://zernio.com/fixture-connect'}}));

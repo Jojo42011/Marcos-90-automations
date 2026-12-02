@@ -419,7 +419,7 @@ function People({ snapshot }: { snapshot: any }) {
   };
   const columns = [
     { key:"name", header:"Person", renderCell:(r: Row) => <VStack gap={1}>
-      <HStack><Button variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
+      <HStack><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
       <Text type="supporting">{[r.crmIntent && label(r.crmIntent),displaySource(r.source)].filter(Boolean).join(" · ") || "Source not recorded"}</Text>
       <Text type="supporting" color="secondary">{r.assignedUserName || "Unassigned"}</Text></VStack> },
     { key:"stage", header:"Stage", renderCell:(r: Row) => <VStack gap={1}>
@@ -441,7 +441,8 @@ function People({ snapshot }: { snapshot: any }) {
     { key:"next", header:"Next step", renderCell:(r: Row) => {
       const schedule = followUps.schedules?.get(r.id);
       const next = [schedule?.task,schedule?.appointment].filter((t): t is Row => Boolean(t)).sort((a,b)=>+dueAt(a)-+dueAt(b))[0];
-      return <VStack gap={1}><Text weight="semibold">{next?.title || (followUps.schedules ? "None scheduled" : "Unavailable")}</Text>
+      if (!next) return <Text type="supporting" color="secondary">{followUps.schedules ? "No follow-up scheduled" : "Schedule not loaded"}</Text>;
+      return <VStack gap={1}><Text weight="semibold">{next.title || label(next.type)}</Text>
         {next && <Text type="supporting" color="secondary">{dueCue(next)}</Text>}</VStack>;
     }},
     { key:"actions", header:"", renderCell:(r: Row) => {
@@ -590,7 +591,7 @@ function People({ snapshot }: { snapshot: any }) {
             {(scope === "due" || scope === "overdue") && !followUps.schedules && <Notice>Task dates are unavailable. Use Refresh to retry.</Notice>}
             {error ? <Notice>{error}</Notice> : null}
             {narrow ? rows.slice((current - 1) * 25, current * 25).map((r: Row) => (
-              <VStack key={r.id} gap={3}>
+              <VStack key={r.id} gap={2}>
                 <HStack hAlign="between" vAlign="start" wrap="wrap">{columns[0].renderCell(r)}{columns[1].renderCell(r)}</HStack>
                 <HStack gap={6} wrap="wrap">
                   <VStack gap={1}><Text type="supporting" color="secondary">Next step</Text>{columns[3].renderCell(r)}</VStack>
