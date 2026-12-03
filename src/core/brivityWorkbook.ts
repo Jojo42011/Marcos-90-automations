@@ -65,6 +65,16 @@ export async function planWorkbook(workbook:Buffer,csv:string,owner:string,leads
       o.proof.includes(c.proof[0]) || (c.crm.length && o.crm.includes(c.crm[0]))))) continue;
     approved.set(personKey(c.r),{sourceId:c.sourceId,crmId:c.crm[0]?.id || null});
   }
+  const historyHold = /do not (call|text|contact)|\bdnc\b|opt(ed)?[ -]?out|unsubscrib/i;
+  const reviewKeys = new Set(tables.get("Full History")!
+    .filter(row => historyHold.test(row["Subject / Outcome"] + " " + row["Exact Words / Details"]))
+    .map(personKey));
+  const ownershipOrIdentityHeld = people.length - approved.size;
+  let outreachReviewHeld = 0;
+  for (const key of reviewKeys) {
+    if (approved.delete(key)) outreachReviewHeld++;
+  }
+  const holds = { ownershipOrIdentityHeld, outreachReviewHeld };
   const entries:Entry[]=[];
   const counts:Record<string,{approved:number;held:number}>={};
   for(const [sheet,rows] of tables) {
@@ -78,7 +88,7 @@ export async function planWorkbook(workbook:Buffer,csv:string,owner:string,leads
   }
   const sourceHash=digest(JSON.stringify([digest(workbook),digest(csv)]));
   const reviewId=digest(JSON.stringify([owner,sourceHash,[...approved],counts]));
-  return {owner,sourceHash,reviewId,counts,entries};
+  return {owner,sourceHash,reviewId,counts,entries,holds};
 }
 
 // Keeps original rows in their source sheets. Nothing in the archive schedules outreach.

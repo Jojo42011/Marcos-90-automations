@@ -2415,7 +2415,7 @@ app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,
     const plan=await planWorkbook(source,csv,owner,leads);
     const rows=workbookLeadRows(plan,leads);
     if(plan.sourceHash!==process.env.BRIVITY_WORKBOOK_SOURCE_HASH){res.status(409).json({error:"Source fingerprint requires verification."});return;}
-    if(mode==="plan"){res.json({reviewId:plan.reviewId,version,counts:plan.counts,pending:rows.length});return;}
+    if(mode==="plan"){res.json({reviewId:plan.reviewId,version,counts:plan.counts,holds:plan.holds,pending:rows.length});return;}
     if(req.body?.reviewId!==plan.reviewId){res.status(409).json({error:"Run the account preview again."});return;}
     if(mode==="apply" && (req.body?.version!==version || workbookStoreVersion()!==version)){res.status(409).json({error:"Account changed. Preview again."});return;}
     if(mode==="apply" && !rows.length){res.json({activeContactsChanged:0});return;}
