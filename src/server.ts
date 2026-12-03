@@ -2403,13 +2403,13 @@ app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,
   if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
     res.sendStatus(403); return;
   }
-  if (mode!=="plan" && mode!=="archive" && mode!=="apply") {res.sendStatus(404);return;}
+  if (mode!=="plan" && mode!=="archive" && mode!=="apply" && mode!=="rehearse") {res.sendStatus(404);return;}
   try {
     const {readFile}=await import("node:fs/promises");
     const {planWorkbook,archiveReviewedWorkbook,workbookLeadRows}=await import("./core/brivityWorkbook.js");
     const source=await readFile(dataPath("brivity-migration","source.xlsx"));
     const csv=await readFile(dataPath("brivity-migration","ownership.csv"),"utf8");
-    const {workbookStoreVersion,commitQuietWorkbookBatch}=await import("./core/db.js");
+    const {workbookStoreVersion,commitQuietWorkbookBatch,rehearseWorkbookBackup}=await import("./core/db.js");
     const version=workbookStoreVersion();
     const leads=await listAllLeads();
     const plan=await planWorkbook(source,csv,owner,leads);
@@ -2419,6 +2419,8 @@ app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,
     if(req.body?.reviewId!==plan.reviewId){res.status(409).json({error:"Run the account preview again."});return;}
     if(mode==="apply" && (req.body?.version!==version || workbookStoreVersion()!==version)){res.status(409).json({error:"Account changed. Preview again."});return;}
     if(mode==="apply" && !rows.length){res.json({activeContactsChanged:0});return;}
+    if(mode==="rehearse"){res.json(rehearseWorkbookBackup());return;}
+    if(mode==="apply" && req.body?.backupFingerprint!==rehearseWorkbookBackup().backupFingerprint){res.status(409).json({error:"Rehearse the current backup first."});return;}
     const archived=archiveReviewedWorkbook(dataPath("brivity-migration","review.sqlite"),plan,plan.reviewId);
     const receipt=mode==="apply" ? commitQuietWorkbookBatch(owner,version,rows) : null;
     res.json({archived,counts:plan.counts,receipt,activeContactsChanged:receipt?.count || 0});

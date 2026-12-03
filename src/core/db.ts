@@ -747,6 +747,26 @@ export function workbookStoreVersion(): string {
   return createHash("sha256").update(committed).digest("hex");
 }
 
+export function rehearseWorkbookBackup() {
+  const backup = verifyCrmMigrationBackup(DB_PATH,dataPath("brivity-migration","backups"));
+  const fs = require("node:fs") as typeof import("node:fs");
+  const path = require("node:path") as typeof import("node:path");
+  const scratch = fs.mkdtempSync(dataPath("brivity-migration","restore-"));
+  const restored = path.join(scratch,"db.json");
+  try {
+    fs.copyFileSync(backup.backupPath,restored,fs.constants.COPYFILE_EXCL);
+    const bytes = fs.readFileSync(restored);
+    if (createHash("sha256").update(bytes).digest("hex") !== backup.fingerprint ||
+        JSON.stringify(JSON.parse(bytes.toString("utf8"))) !== committed) {
+      throw Error("Restored CRM snapshot differs from active store");
+    }
+    return {backupFingerprint:backup.fingerprint,version:workbookStoreVersion()};
+  } finally {
+    if (fs.existsSync(restored)) fs.unlinkSync(restored);
+    fs.rmdirSync(scratch);
+  }
+}
+
 export function commitQuietWorkbookBatch(owner: string, expectedVersion: string,
   rows: Parameters<typeof upsertLeadQuiet>[0][]) {
   if (!owner || owner !== process.env.TENANT_OWNER_ID || expectedVersion !== workbookStoreVersion()) {

@@ -75,6 +75,7 @@ test("active tenant writer persists the whole batch and rejects stale and foreig
     db.upsertLeadQuiet(input("prior"));
     const version = db.workbookStoreVersion();
     const before = fs.readFileSync(process.env.DB_JSON_PATH);
+    assert.equal(db.rehearseWorkbookBackup().version,version);
     assert.throws(()=>db.commitQuietWorkbookBatch("fictional-owner",version,[input("one"),{...input("two"),assignedUserId:"other"}]));
     assert.deepEqual(fs.readFileSync(process.env.DB_JSON_PATH),before);
     const result = db.commitQuietWorkbookBatch("fictional-owner",version,[input("one"),input("two")]);
