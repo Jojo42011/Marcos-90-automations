@@ -35,6 +35,13 @@ export function tenantEnvironment(owner: string, parent = process.env): NodeJS.P
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(parent)) if (SHARED_ENV.test(key)) env[key] = value;
   Object.assign(env, zernioEnvForOwner(owner, parent));
+  // Only the selected tenant receives this one-time import configuration.
+  if (owner === parent.BRIVITY_WORKBOOK_OWNER_ID) {
+    for (const key of ["BRIVITY_WORKBOOK_OWNER_ID", "BRIVITY_WORKBOOK_SOURCE_HASH",
+      "BRIVITY_WORKBOOK_XLSX_SHA256", "BRIVITY_WORKBOOK_CSV_SHA256"]) {
+      env[key] = parent[key];
+    }
+  }
   Object.assign(env, quoEnvForOwner(owner, parent));
   // Identity is shared; business stores and in-memory state are not.
   env.SHARED_OPENROUTER_BUDGET_DB_PATH = parent.SHARED_OPENROUTER_BUDGET_DB_PATH || dataPath("openrouter-budget.db");
