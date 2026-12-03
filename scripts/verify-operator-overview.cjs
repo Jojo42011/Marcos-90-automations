@@ -70,6 +70,9 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:f
      body:JSON.stringify({side,stage:side==="buyer"?"listing_appointment_set":"actively_showing"})});
    assert.equal(wrong.status,400);
  }
+ const standalone=(await api("/api/tracker/records","POST",{name:"Standalone Example",sides:["buyer"]})).record;
+ const staged=await api("/api/tracker/records/"+standalone.id+"/stage","POST",{side:"buyer",stage:"contacted"});
+ assert.equal(staged.record.buyerStage,"contacted");
  browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM||undefined,headless:true});
  for(const width of [1280,480]){
  const context=await browser.newContext({viewport:{width,height:900}});

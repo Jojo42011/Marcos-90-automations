@@ -69,6 +69,10 @@ export function initTrackerSchema(conn: Database.Database): void {
       updated_at         TEXT NOT NULL,
       legacy_stage       TEXT
     );
+    CREATE TABLE IF NOT EXISTS tracker_creators (
+      record_id TEXT PRIMARY KEY REFERENCES tracker_records(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS idx_tracker_lead   ON tracker_records(lead_id);
     CREATE INDEX IF NOT EXISTS idx_tracker_status ON tracker_records(status);
     CREATE INDEX IF NOT EXISTS idx_tracker_added  ON tracker_records(added_at);

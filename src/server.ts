@@ -11675,9 +11675,14 @@ function canEditMatchedLead(user: ReturnType<typeof sessionUserSync>, lead: Lead
 }
 
 async function canStageTracker(req: express.Request, record: ReturnType<typeof getTrackerRecord>) {
-  if (!record?.leadId) return false;
+  const actor = sessionUserSync(req);
+  if (!actor || !record) return false;
+  if (!record.leadId) {
+    const { getTrackerDb } = await import("./core/trackerStore.js");
+    return Boolean(getTrackerDb().prepare("SELECT 1 FROM tracker_creators WHERE record_id = ? AND user_id = ?").get(record.id,actor.id));
+  }
   const lead = await getLeadById(record.leadId);
-  if (!lead || !canEditMatchedLead(sessionUserSync(req), lead)) return false;
+  if (!lead || !canEditMatchedLead(actor, lead)) return false;
   if (record.assignedTo && record.assignedTo !== lead.assignedUserName) return false;
   const { getTrackerDb } = await import("./core/trackerStore.js");
   return getTrackerDb().prepare("SELECT id FROM tracker_records WHERE lead_id = ? LIMIT 2").all(lead.id).length === 1;
@@ -11770,7 +11775,16 @@ app.post("/api/tracker/records", express.json({ limit: "256kb" }), async (req, r
     const { getTrackerRecordByLead } = await import("./core/trackerStore.js");
     if (getTrackerRecordByLead(lead.id)) { res.status(409).json({error:"Review the existing tracker deal."}); return; }
   }
-  res.json({ ok: true, record: createTrackerRecord({ ...(body as object), name } as never) });
+  const actor = sessionUserSync(req);
+  if (!actor) { res.sendStatus(401); return; }
+  const { getTrackerDb } = await import("./core/trackerStore.js");
+  const db = getTrackerDb();
+  const record = db.transaction(() => {
+    const created = createTrackerRecord({ ...(body as object), name } as never);
+    if (!created.leadId) db.prepare("INSERT INTO tracker_creators (record_id,user_id) VALUES (?,?)").run(created.id,actor.id);
+    return created;
+  })();
+  res.json({ok:true,record});
 });
 
 app.patch("/api/tracker/records/:id", express.json({ limit: "256kb" }), async (req, res) => {
