@@ -2436,7 +2436,16 @@ app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,
     const plan=await planWorkbook(source,csv,owner,leads);
     const rows=workbookLeadRows(plan,leads);
     if(plan.sourceHash!==process.env.BRIVITY_WORKBOOK_SOURCE_HASH){res.status(409).json({error:"Source fingerprint requires verification."});return;}
-    if(mode==="plan"){res.json({reviewId:plan.reviewId,version,counts:plan.counts,holds:plan.holds,pending:rows.length});return;}
+    if(mode==="plan"){
+      const contacts=plan.entries.filter(entry=>entry.sheet==="People");
+      const verifiedIds=new Set(contacts.map(entry=>entry.crmId).filter(Boolean));
+      const imported=leads.filter(lead=>verifiedIds.has(lead.id) && lead.assignedUserId===owner && lead.brivityWorkbookHash===plan.sourceHash);
+      const matched=contacts.filter(entry=>entry.crmId).length;
+      res.json({reviewId:plan.reviewId,version,counts:plan.counts,holds:plan.holds,pending:rows.length,
+        newContacts:contacts.length-matched,existingMatches:matched,alreadyImported:imported.length,
+        linkedHistory:imported.reduce((total,lead)=>total+(lead.activity || []).filter(event=>event.meta?.brivityEvent).length,0)});
+      return;
+    }
     if(req.body?.reviewId!==plan.reviewId){res.status(409).json({error:"Run the account preview again."});return;}
     if(mode==="apply" && (req.body?.version!==version || workbookStoreVersion()!==version)){res.status(409).json({error:"Account changed. Preview again."});return;}
     if(mode==="apply" && !rows.length){res.json({activeContactsChanged:0});return;}
