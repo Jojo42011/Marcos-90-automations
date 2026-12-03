@@ -22,7 +22,7 @@ import { Button } from "@astryxdesign/core/Button";
 
 import { Avatar } from "@astryxdesign/core/Avatar";
 
-import { Table } from "@astryxdesign/core/Table";
+import { Table, proportional } from "@astryxdesign/core/Table";
 
 
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -294,14 +294,22 @@ function Intake({mode, close, refresh}: {mode:"add"|"csv";close:()=>void;refresh
       if(reviewed){await refresh();if(result.errors?.length){setError(result.errors.join(" · "));setPlan(null)}else close()}else {setPlan({...result,fingerprint});setUnmapped(previous=>Array.from(new Set([...previous,...(result.unmappedHeaders || [])])))}
     }catch(e:any){setError(e.message);setPlan(null);if(e.unmappedHeaders)setUnmapped(e.unmappedHeaders)}finally{setBusy(false)}
   }
+  const chooser=useRef<HTMLInputElement>(null);
+  const [fileName,setFileName]=useState("");
+  async function readFile(file?:File){
+    if(!file || busy)return;
+    changeCsv("");setError("");setFileName(file.name);
+    if(file.size>7_000_000){setError("Choose a CSV smaller than 7 MB.");return}
+    setBusy(true);
+    try{changeCsv(await file.text())}catch{setError("Could not read this file.")}finally{setBusy(false)}
+  }
   return <Dialog isOpen purpose="form" width="38rem" onOpenChange={open=>{if(!open&&!busy)close()}}>
     <DialogHeader title={mode==="csv"?"Import people":"Add lead"}/>
-    <VStack gap={3} padding={4}><fieldset disabled={busy} style={{border:0,margin:0,padding:0}}><VStack gap={3}>
-      {mode==="csv"?<><label>CSV file <input type="file" accept=".csv,text/csv" onChange={async e=>{
-        const file=e.target.files?.[0];if(!file)return;setCsv("");setPlan(null);setError("");
-        if(file.size>7_000_000){setError("Choose a CSV smaller than 7 MB.");return}
-        setBusy(true);try{changeCsv(await file.text())}catch{setError("Could not read this file.")}finally{setBusy(false)}
-      }}/></label><TextArea label="CSV including column headers" value={csv} onChange={changeCsv}/></>:
+    <VStack gap={3} padding={4}><fieldset hidden={reviewed} disabled={busy} style={{border:0,margin:0,padding:0}}><VStack gap={3}>
+      {mode==="csv"?<><div className="csv-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void readFile(e.dataTransfer.files[0])}}>
+      <Text weight="semibold">{fileName || "Drop a CSV file here"}</Text>
+      <Button size="sm" label="Browse files" onClick={()=>chooser.current?.click()}/>
+      <input ref={chooser} hidden type="file" accept=".csv,text/csv" onChange={e=>void readFile(e.target.files?.[0])}/></div><TextArea label="CSV including column headers" value={csv} onChange={changeCsv}/></>:
       <><TextInput label="Name" value={name} onChange={setName}/><TextInput label="Phone" value={phone} onChange={setPhone}/><TextInput label="Email" value={email} onChange={setEmail}/></>}
       {unmapped.map(column=><Selector key={column} label={"Map "+column} value={headerOverrides[column]===column?"ignore":headerOverrides[column] || "ignore"}
         options={["ignore","Name","First name","Last name","Phone","Phone 2","Email","Address","City","Source","Tags","Notes","Intent"].map(value=>({value,label:value==="ignore"?"Leave unmapped":value}))}
@@ -315,7 +323,7 @@ function Intake({mode, close, refresh}: {mode:"add"|"csv";close:()=>void;refresh
     {plan.unmappedHeaders?.length>0 && <Text>Unmapped columns: {plan.unmappedHeaders.join(", ")}. Review the column mapping before importing.</Text>}
     {plan.sample?.map((r:Row)=><Text key={r.line} type="supporting">Row {r.line} · {r.name || "Unnamed"} · {r.action}{r.reason?" · "+r.reason:""}</Text>)}</VStack>}
     {error && <Notice>{error}</Notice>}
-    <HStack gap={2}><Button label="Cancel" isDisabled={busy} onClick={close}/><Button label={reviewed?"Apply reviewed changes":"Preview"} variant="primary" isLoading={busy}
+    <HStack gap={2}>{reviewed && <Button label="Back to fields" onClick={()=>setPlan(null)}/>}<Button label="Cancel" isDisabled={busy} onClick={close}/><Button label={reviewed?"Apply reviewed changes":"Preview"} variant="primary" isLoading={busy}
     isDisabled={busy || !(mode==="csv"?csv.trim():(phone.trim()||email.trim())) || (reviewed && (Boolean(plan?.errors?.length) || (!plan?.create && !plan?.enrich)))} onClick={submit}/></HStack>
     </VStack></Dialog>
 }
@@ -482,20 +490,17 @@ function People({ snapshot }: { snapshot: any }) {
   };
   const columns = [
     { key:"name", header:"Person", renderCell:(r: Row) => <VStack gap={1}>
-      <HStack vAlign="center"><input type="checkbox" aria-label={"Select "+r.name} checked={selected.includes(r.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,r.id]:ids.filter(id=>id!==r.id))}/><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
+      <HStack gap={2} vAlign="center"><input type="checkbox" aria-label={"Select "+r.name} checked={selected.includes(r.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,r.id]:ids.filter(id=>id!==r.id))}/><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
       <Text type="supporting">{[r.crmIntent && label(r.crmIntent),displaySource(r.source)].filter(Boolean).join(" · ") || "Source not recorded"}</Text>
-      <Text type="supporting" color="secondary">{r.assignedUserName || "Unassigned"}</Text>{r.tags?.length>0 && <HStack gap={1} wrap="wrap">{r.tags.slice(0,3).map((tag:string)=><button className="people-tag" data-tone={/expired/i.test(tag)?"amber":/hot|priority/i.test(tag)?"red":"blue"} key={tag} onClick={()=>editTags([r.id],tag)}>{tag}</button>)}</HStack>}</VStack> },
-    { key:"stage", header:"Stage", renderCell:(r: Row) => <VStack gap={1}>
+</VStack> },
+    { key:"stage", width:proportional(1.25,{minWidth:125}), header:"Stage", renderCell:(r: Row) => <VStack gap={1}>
       <HStack><Selector label={"Stage for " + r.name} isLabelHidden variant="ghost"
         isDisabled={Boolean(changingStage)} value={r.crmStage || r.stage || ""}
         options={withCurrent(snapshot.stageOptions, r.crmStage || r.stage || "")}
         onChange={value => saveStage(r,value)} /></HStack>
-      <HStack gap={2} vAlign="center" wrap="wrap">
-        <Button size="sm" variant="ghost" label={snapshot.statusOptions.find((o: Row) => o.value === r.crmStatus)?.label || label(r.crmStatus || r.status)}
-          tooltip={"Edit status for " + r.name} onClick={() => editStatus(r)} />
         {r.latestStageChange?.to === (r.crmStage || r.stage) && Number.isFinite(Date.parse(r.latestStageChange.at)) ?
           <Text type="supporting" color="secondary">Since {new Date(r.latestStageChange.at).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</Text> : null}
-      </HStack></VStack> },
+      </VStack> },
     { key:"touch", header:"Last touch", renderCell:(r: Row) => {
       const touch = lastTouch(r,followUps.metrics?.[r.id]);
       return <VStack gap={1}><Text>{touch?.title || (followUps.metrics ? "No recorded touch" : "Unavailable")}</Text>
@@ -517,12 +522,19 @@ function People({ snapshot }: { snapshot: any }) {
           {label:"Call", isDisabled:disabled, onClick:() => bridge.action("call",r.id)},
           {label:"Text", isDisabled:disabled, onClick:() => bridge.action("text",r.id)},
           {label:"Messages", onClick:() => bridge.action("messages",r.id)},
+          {label:"Edit status",onClick:()=>editStatus(r)},
           {label:"Edit tags",onClick:()=>editTags([r.id])},
         ]} />
       </HStack>;
     } },
   ];
 
+  const tagsColumn={key:"tags",header:"Tags",renderCell:(r:Row)=>tagTargets.length===1 && tagTargets[0]===r.id ?
+    <VStack gap={1}><TextInput label="Tag" value={tagValue} onChange={setTagValue}/>
+    <Selector label="Tag action" value={tagRemove?"remove":"add"} onChange={value=>setTagRemove(value==="remove")} options={[{value:"add",label:"Add"},{value:"remove",label:"Remove"}]}/>
+    <HStack gap={1} wrap="wrap"><Button size="sm" label="Save tags" isDisabled={tagBusy||!tagValue.trim()} onClick={saveTags}/><Button size="sm" label="Cancel" isDisabled={tagBusy} onClick={()=>setTagTargets([])}/></HStack>{tagError && <Notice>{tagError}</Notice>}</VStack>
+    : r.tags?.length ? <HStack gap={1} wrap="wrap">{r.tags.slice(0,3).map((tag:string)=><button className="people-tag" data-tone={/expired/i.test(tag)?"amber":/hot|priority/i.test(tag)?"red":"blue"} key={tag} onClick={()=>editTags([r.id],tag)}>{tag}</button>)}</HStack> : <Button size="sm" variant="ghost" label="+ Tag" onClick={()=>editTags([r.id])}/>};
+  const ownerColumn={key:"owner",header:"Owner",renderCell:(r:Row)=><Text type="supporting">{r.assignedUserName || "Unassigned"}</Text>};
   return (
     <>
     <Layout
@@ -543,19 +555,21 @@ function People({ snapshot }: { snapshot: any }) {
                     : " in your CRM workspace"}
                 </Text>}
               </VStack>
-
+              <HStack gap={2}>
+                <Button
+                  variant="primary" label="Add lead" onClick={() => setIntake("add")} />
+                <Button variant="ghost" label="Import people"
+                  onClick={() => setIntake("csv")}
+                />
+              </HStack>
             </HStack>
             <HStack gap={2} vAlign="end" wrap="wrap">
-              <Selector label="People category" isLabelHidden value={bucket} onChange={setBucket}
-                options={[...categories, ["archived", "Archived people"]].map(([value, name]) => ({
-                  value, label: name + " (" + all.filter((r: Row) => inBucket(r, value)).length + ")"
-                }))} />
               <TextInput label="Search people" isLabelHidden placeholder="Search people"
                 value={query} onChange={setQuery} hasClear />
               <Selector
                 label="Sort people"
                 isLabelHidden
-                variant="secondary"
+                variant="ghost"
                 value={sort}
                 onChange={setSort}
                 options={[
@@ -565,27 +579,16 @@ function People({ snapshot }: { snapshot: any }) {
                 ]}
               />
               <Button
-                label={filters ? "Hide filters" : "Filters"}
+                variant="ghost" label={filters ? "Hide filters" : "Filters"}
                 onClick={() => setFilters(!filters)}
               />
               <HStack gap={2} wrap="wrap">
                 <Button
-                  label={busy ? "Refreshing…" : "Refresh"}
-                  isDisabled={busy}
-                  onClick={refresh}
-                />
-                <Button
-                  label="Call in Dialer"
+                  variant="ghost" label="Call in Dialer"
                   isLoading={calling}
                   isDisabled={!rows.length}
                   tooltip="Open these people as a Dialer calling list"
                   onClick={callInDialer}
-                />
-                <Button
-                  label="Add lead" onClick={() => setIntake("add")} />
-                <Button label="Import people"
-                  variant="primary"
-                  onClick={() => setIntake("csv")}
                 />
               </HStack>
             </HStack>
@@ -599,6 +602,15 @@ function People({ snapshot }: { snapshot: any }) {
             </TabList>
             {filters ? (
               <HStack gap={4} wrap="wrap">
+              <Selector label="People category" isLabelHidden value={bucket} onChange={setBucket}
+                options={[...categories, ["archived", "Archived people"]].map(([value, name]) => ({
+                  value, label: name + " (" + all.filter((r: Row) => inBucket(r, value)).length + ")"
+                }))} />
+                <Button
+                  label={busy ? "Refreshing…" : "Refresh"}
+                  isDisabled={busy}
+                  onClick={refresh}
+                />
                 <Selector
                   label="Source"
                   value={source}
@@ -663,13 +675,13 @@ function People({ snapshot }: { snapshot: any }) {
                   <VStack gap={1}><Text type="supporting" color="secondary">Next step</Text>{columns[3].renderCell(r)}</VStack>
                   <VStack gap={1}><Text type="supporting" color="secondary">Last touch</Text>{columns[2].renderCell(r)}</VStack>
                 </HStack>
-                {columns[4].renderCell(r)}<Divider />
+                <HStack gap={3} wrap="wrap">{tagsColumn.renderCell(r)}{ownerColumn.renderCell(r)}{columns[4].renderCell(r)}</HStack><Divider />
               </VStack>
             )) : (<Table
               data={rows.slice((current - 1) * 25, current * 25)}
-              columns={columns}
+              columns={[columns[0],columns[1],tagsColumn,ownerColumn,...columns.slice(2)]}
               idKey="id"
-              density="spacious"
+              density="compact"
               dividers="rows"
               hasHover
               rowCount={rows.length}
@@ -701,7 +713,7 @@ function People({ snapshot }: { snapshot: any }) {
         </LayoutContent>
       }
     />
-    {tagTargets.length>0 && <Dialog isOpen purpose="form" width="26rem" onOpenChange={open=>{if(!open&&!tagBusy)setTagTargets([])}}>
+    {tagTargets.length>1 && <Dialog isOpen purpose="form" width="26rem" onOpenChange={open=>{if(!open&&!tagBusy)setTagTargets([])}}>
     <DialogHeader title={"Edit tags · "+tagTargets.length+" selected"}/><VStack gap={3} padding={4}>
     <Selector label="Action" value={tagRemove?"remove":"add"} onChange={v=>setTagRemove(v==="remove")} options={[{value:"add",label:"Add tag"},{value:"remove",label:"Remove tag"}]}/>
     <TextInput label="Tag" value={tagValue} onChange={setTagValue}/>{tagError && <Notice>{tagError}</Notice>}
