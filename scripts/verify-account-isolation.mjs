@@ -19,6 +19,10 @@ const users = ['Marco', 'Wesley', 'Carlos'].map(name => ({ id: name.toLowerCase(
   email: name.toLowerCase()+'@example.com', role: name === 'Marco' ? 'admin' : 'agent', active: true,
   passwordHash: auth.hashPassword('fixture-only-password'), createdAt: new Date().toISOString() }));
 writeFileSync(join(root, 'users.json'), JSON.stringify(users));
+if(process.env.FOUR_AGENT_REVIEW==="1"){
+ for(const name of ["Katie","Nehemiah"])users.push({...users[1],id:"fixture-"+name.toLowerCase(),name,email:name.toLowerCase()+"@example.invalid"});
+ writeFileSync(join(root,"users.json"),JSON.stringify(users));
+}
 const retainedTeam=JSON.stringify({chats:[{id:'retained-message',from:'wesley',to:'carlos',text:'Keep this message',at:'2026-09-01T00:00:00Z'}],notifications:[],dueNotified:[]});
 writeFileSync(join(root,'team.json'),retainedTeam);
 const legacy = JSON.stringify({ idCounter: 2, leadsById: { old: {id:'old',name:'Legacy private contact'} }, leadKeyToId:{}, conversationsByLeadId:{}, commandTasks:users.map(u=>({id:"retained-"+u.id,title:u.name+" retained task",assignedTo:u.id,createdBy:u.id,column:"today",status:u.id==="wesley"?"done":"pending",checklist:[{id:"step",text:"Preserve this",done:true}],createdAt:"2026-09-01T00:00:00Z",updatedAt:"2026-09-01T00:00:00Z"})) });
@@ -27,7 +31,8 @@ writeFileSync(join(root,'marco-tasks.json'),JSON.stringify([{id:'legacy-personal
 
 const work = require('../dist/src/harvey/work/store.js');
 const { tenantEnvironment } = require('../dist/src/core/tenantGateway.js');
-const isolatedEnv = tenantEnvironment('marco', { ...process.env, BRIVITY_API_KEY:'must-not-copy', GMAIL_REFRESH_TOKEN:'must-not-copy', DB_JSON_PATH:join(root,'private-legacy.json'), HARVEY_PUBLIC_URL:'https://example.invalid', ZERNIO_DM_API_KEY:'marco-zernio-key', ZERNIO_WEBHOOK_SECRET:'marco-hook', ZERNIO_TIKTOK_ACCOUNT_ID:'marco-tt', WESLEY_ZERNIO_DM_API_KEY:'wesley-zernio-key', WESLEY_ZERNIO_WEBHOOK_SECRET:'wesley-hook', WESLEY_ZERNIO_TIKTOK_ACCOUNT_ID:'wesley-tt', QUO_API_KEY:'marco-quo-key', QUO_PHONE_NUMBER_ID:'PN-marco', QUO_PHONE_NUMBER:'+17262001548' });
+const mappings={LEGACY_CRM_OWNER_ID:"marco",SHARED_CONSOLE_USER_IDS:"marco,carlos,wesley",MARCO_SOCIAL_OWNER_ID:"marco",WESLEY_SOCIAL_OWNER_ID:"wesley",QUO_AUTHORIZED_OWNER_IDS:"marco,carlos",WORKSPACE_READ_GRANTS:JSON.stringify(["marco","wesley"].flatMap(ownerId=>["read","schedule.update","chat.rename"].map(access=>({actorId:"carlos",ownerId,access}))))};
+const isolatedEnv = tenantEnvironment('marco', { ...process.env,...mappings, BRIVITY_API_KEY:'must-not-copy', GMAIL_REFRESH_TOKEN:'must-not-copy', DB_JSON_PATH:join(root,'private-legacy.json'), HARVEY_PUBLIC_URL:'https://example.invalid', ZERNIO_DM_API_KEY:'marco-zernio-key', ZERNIO_WEBHOOK_SECRET:'marco-hook', ZERNIO_TIKTOK_ACCOUNT_ID:'marco-tt', WESLEY_ZERNIO_DM_API_KEY:'wesley-zernio-key', WESLEY_ZERNIO_WEBHOOK_SECRET:'wesley-hook', WESLEY_ZERNIO_TIKTOK_ACCOUNT_ID:'wesley-tt', QUO_API_KEY:'marco-quo-key', QUO_PHONE_NUMBER_ID:'PN-marco', QUO_PHONE_NUMBER:'+17262001548' });
 assert.equal(isolatedEnv.BRIVITY_API_KEY,undefined);assert.equal(isolatedEnv.GMAIL_REFRESH_TOKEN,undefined);assert.equal(isolatedEnv.DB_JSON_PATH,undefined);
 assert.equal(isolatedEnv.HARVEY_PUBLIC_URL,'https://example.invalid');
 assert.equal(isolatedEnv.ZERNIO_DM_API_KEY,'marco-zernio-key');
@@ -36,7 +41,7 @@ assert.equal(isolatedEnv.WESLEY_ZERNIO_DM_API_KEY,'');
 assert.equal(isolatedEnv.QUO_API_KEY,'marco-quo-key');
 assert.equal(isolatedEnv.QUO_PHONE_NUMBER_ID,'PN-marco');
 assert.equal(isolatedEnv.QUO_PHONE_NUMBER,'+17262001548');
-const wesleyBudgetEnv=tenantEnvironment('wesley',{...process.env,AI_USAGE_DB_PATH:'/private-must-not-share', ZERNIO_DM_API_KEY:'marco-zernio-key', ZERNIO_WEBHOOK_SECRET:'marco-hook', ZERNIO_TIKTOK_ACCOUNT_ID:'marco-tt', WESLEY_ZERNIO_DM_API_KEY:'wesley-zernio-key', WESLEY_ZERNIO_WEBHOOK_SECRET:'wesley-hook', WESLEY_ZERNIO_TIKTOK_ACCOUNT_ID:'wesley-tt', QUO_API_KEY:'marco-quo-key', QUO_PHONE_NUMBER_ID:'PN-marco', QUO_PHONE_NUMBER:'+17262001548'});
+const wesleyBudgetEnv=tenantEnvironment('wesley',{...process.env,...mappings,AI_USAGE_DB_PATH:'/private-must-not-share', ZERNIO_DM_API_KEY:'marco-zernio-key', ZERNIO_WEBHOOK_SECRET:'marco-hook', ZERNIO_TIKTOK_ACCOUNT_ID:'marco-tt', WESLEY_ZERNIO_DM_API_KEY:'wesley-zernio-key', WESLEY_ZERNIO_WEBHOOK_SECRET:'wesley-hook', WESLEY_ZERNIO_TIKTOK_ACCOUNT_ID:'wesley-tt', QUO_API_KEY:'marco-quo-key', QUO_PHONE_NUMBER_ID:'PN-marco', QUO_PHONE_NUMBER:'+17262001548'});
 assert.equal(isolatedEnv.SHARED_OPENROUTER_BUDGET_DB_PATH,join(root,'openrouter-budget.db'));
 assert.equal(isolatedEnv.SHARED_OPENROUTER_BUDGET_DB_PATH,wesleyBudgetEnv.SHARED_OPENROUTER_BUDGET_DB_PATH);
 assert.notEqual(isolatedEnv.TENANT_DATA_ROOT,wesleyBudgetEnv.TENANT_DATA_ROOT);assert.equal(wesleyBudgetEnv.AI_USAGE_DB_PATH,undefined);
@@ -66,7 +71,7 @@ if(url.hostname==='zernio.com'&&url.pathname==='/api/v1/inbox/conversations/fixt
 }throw new Error('Unexpected external request blocked by fixture: '+url.hostname);};`);
 let server, logs='';
 function start(){
- server=spawn(process.execPath,['--require',transport,'dist/src/server.js'],{env:{...env,TENANT_DATA_ROOT:root,PORT:String(port),ACCOUNT_ISOLATION:'true',SITE_LOGIN_ENABLED:'1',ZERNIO_DM_API_KEY:'fixture-only',ZERNIO_WEBHOOK_SECRET:'fixture-hook-secret',ZERNIO_TIKTOK_ACCOUNT_ID:'marco-social',WESLEY_ZERNIO_DM_API_KEY:'wesley-fixture-only',WESLEY_ZERNIO_WEBHOOK_SECRET:'wesley-fixture-hook',WESLEY_ZERNIO_TIKTOK_ACCOUNT_ID:'wesley-social',COMMENT_AGENT_ENABLED:'false',HARVEY_WORKER_ENABLED:'false',DOTENV_CONFIG_PATH:join(root,'.missing-env')},windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
+ server=spawn(process.execPath,['--require',transport,'dist/src/server.js'],{env:{...env,...mappings,TENANT_DATA_ROOT:root,PORT:String(port),ACCOUNT_ISOLATION:'true',SITE_LOGIN_ENABLED:'1',ZERNIO_DM_API_KEY:'fixture-only',ZERNIO_WEBHOOK_SECRET:'fixture-hook-secret',ZERNIO_TIKTOK_ACCOUNT_ID:'marco-social',WESLEY_ZERNIO_DM_API_KEY:'wesley-fixture-only',WESLEY_ZERNIO_WEBHOOK_SECRET:'wesley-fixture-hook',WESLEY_ZERNIO_TIKTOK_ACCOUNT_ID:'wesley-social',COMMENT_AGENT_ENABLED:'false',HARVEY_WORKER_ENABLED:'false',DOTENV_CONFIG_PATH:join(root,'.missing-env')},windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
  server.on('exit',(code,signal)=>{logs+='\nServer exit '+code+' '+signal;});
  server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
 }
@@ -81,6 +86,34 @@ function check(name,fn){fn();console.log('ok',name);checks++;}
 try {
  start();await ready();
  for(const user of users){const r=await request('/api/auth/login','','POST',{email:user.email,password:'fixture-only-password'});assert.equal(r.status,200,JSON.stringify(r.data));cookies[user.id]=r.cookie;}
+ if(process.env.FOUR_AGENT_REVIEW==="1"){
+   const agents=users.filter(u=>u.name!=="Carlos");
+   for(const [index,u] of agents.entries()){
+     const chat=await request("/api/harvey/conversations",cookies[u.id],"POST",{title:"Private fixture "+u.name,mode:"work"});
+     assert.equal(chat.status,201);
+     work.put("connection",u.id,{id:"connection-"+u.id,serviceId:"google",label:u.name,allowWrites:false,createdAt:new Date().toISOString()});
+     const result=await request("/api/dialer/import",cookies[u.id],"POST",{source:"Mojo",csv:"name,phone\nFixture "+u.name+",202555010"+index,apply:true});
+     assert.equal(result.data.created,1);
+   }
+   for(const u of agents){
+     const plugins=await request("/api/harvey/work/plugins",cookies[u.id]);
+     assert.deepEqual(plugins.data.connections.map(c=>c.id),["connection-"+u.id]);
+     const chats=await request("/api/harvey/conversations",cookies[u.id]);
+     const titles=chats.data.conversations.map(c=>c.title).filter(t=>t.startsWith("Private fixture "));
+     assert.deepEqual(titles,["Private fixture "+u.name]);
+     if(u.id.startsWith("fixture-")){
+       const workerEnv=tenantEnvironment(u.id,{...mappings,ZERNIO_API_KEY:"fixture",QUO_API_KEY:"fixture"});
+       assert(!workerEnv.ZERNIO_API_KEY && !workerEnv.QUO_API_KEY);
+     }
+     const rows=(await request("/api/dialer/contacts?q=Fixture",cookies[u.id])).data.contacts;
+     assert.deepEqual(rows.map(c=>c.ownerId),[u.id]);
+     const spaces=(await request("/api/account/workspaces",cookies[u.id])).data.workspaces;
+     assert.deepEqual(spaces.map(w=>w.id),[u.id]);
+   }
+   console.log("PASS four authenticated agents, isolated Dialer import, directory and workspace listing");
+   await stop();process.exit(0);
+ }
+
  for(const user of users){const tasks=(await request('/api/tasks',cookies[user.id])).data.tasks;assert(tasks.some(t=>t.id==='retained-'+user.id));assert.equal(tasks.length,user.id==='carlos'?3:1);}
  assert((await request('/api/marco-tasks',cookies.marco)).data.tasks.some(t=>t.id==='legacy-personal'));
  assert(!(await request('/api/marco-tasks',cookies.wesley)).data.tasks.some(t=>t.id==='legacy-personal'));
@@ -312,6 +345,10 @@ try {
      assert.deepEqual(errors,[]);
      check('real task page shows other-member recurring, future and completed tasks; creates assignments while another workspace is selected; rejected saves retain drafts',()=>assert.ok(true));
    } finally {await browser.close();}
+ }
+ if(process.env.WESLEY_DAILY_UI==="true"){
+   const {verifyDaily}=await import("./verify-wesley-daily.mjs");
+   await verifyDaily({request,cookies,port});
  }
  console.log(checks+' account isolation checks passed; no external services were contacted.');
 } catch(error){console.error(logs.slice(-5000));throw error;} finally {await stop();work.closeStore();}

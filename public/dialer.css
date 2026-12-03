@@ -1102,6 +1102,10 @@ dialog::backdrop {
   }
 }
 @media (max-width: 600px) {
+  .session-actions button,
+  .session-foot button {
+    min-block-size: 2.75rem;
+  }
   .app {
     display: block;
   }
@@ -1153,7 +1157,7 @@ dialog::backdrop {
     font-size: 10px;
   }
   .head-actions .icon-button {
-    display: none;
+    display: inline-flex;
   }
   h1 {
     font-size: 24px;
@@ -1252,4 +1256,7 @@ td {
   .session-actions button, .session-foot button, .session-panel select {min-height: 44px}
   .session-foot {flex-wrap: wrap; gap: 8px}
   .session-panel .hint {font-size: 12px; line-height: 1.5}
+}
+.session-panel .mojo-sheet.contact .mojo-row.empty {
+  display: none;
 }

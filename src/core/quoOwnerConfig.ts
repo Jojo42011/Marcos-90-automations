@@ -9,31 +9,15 @@ import { getUsers } from "./users.js";
 
 export type QuoOwnerSlug = "marco" | "carlos" | "wesley" | "other";
 
-function firstName(user: { name: string }): string {
-  return user.name.trim().split(/\s+/)[0].toLowerCase();
-}
-
-function ownerSlugFor(ownerUserId: string): QuoOwnerSlug {
-  const users = getUsers();
-  const me = users.find((u) => u.id === ownerUserId);
-  const fromName = me ? firstName(me) : "";
-  if (fromName === "marco" || fromName === "carlos" || fromName === "wesley") return fromName;
-  const id = ownerUserId.trim().toLowerCase();
-  if (id === "marco" || id.startsWith("marco")) return "marco";
-  if (id === "carlos" || id.startsWith("carlos")) return "carlos";
-  if (id === "wesley" || id.startsWith("wesley")) return "wesley";
-  return "other";
-}
-
-/** True when this CRM account may use the shared Quo API key. */
-export function ownerMayUseQuo(ownerUserId: string): boolean {
-  const slug = ownerSlugFor(ownerUserId);
-  return slug === "marco" || slug === "carlos";
+/** Only approved active roster IDs receive the shared business credential. */
+export function ownerMayUseQuo(ownerUserId: string, env = process.env): boolean {
+  const allowed = (env.QUO_AUTHORIZED_OWNER_IDS || "").split(",").map(id => id.trim()).filter(Boolean);
+  return allowed.includes(ownerUserId) && getUsers().some(u => u.active && u.id === ownerUserId);
 }
 
 /** Env overlay so Marco/Carlos workers can send and sync Quo SMS. */
 export function quoEnvForOwner(ownerUserId: string, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  if (!ownerMayUseQuo(ownerUserId)) {
+  if (!ownerMayUseQuo(ownerUserId,parent)) {
     return {
       QUO_API_KEY: "",
       QUO_PHONE_NUMBER_ID: "",
@@ -42,6 +26,7 @@ export function quoEnvForOwner(ownerUserId: string, parent: NodeJS.ProcessEnv = 
     };
   }
   return {
+    QUO_AUTHORIZED_OWNER_IDS: ownerUserId,
     QUO_API_KEY: parent.QUO_API_KEY?.trim() || "",
     QUO_PHONE_NUMBER_ID: parent.QUO_PHONE_NUMBER_ID?.trim() || "",
     QUO_PHONE_NUMBER: parent.QUO_PHONE_NUMBER?.trim() || "",

@@ -28,7 +28,7 @@ const SHARED_ENV = /^(PATH|Path|SystemRoot|WINDIR|COMSPEC|PATHEXT|HOME|USERPROFI
 export function tenantEnvironment(owner: string, parent = process.env): NodeJS.ProcessEnv {
   const root = join(dataPath(), "accounts", createHash("sha256").update(owner).digest("hex"));
   mkdirSync(root, { recursive: true });
-  const marco = getUsers().filter(u => /^marco(?:\s|$)/i.test(u.name.trim()));
+  const marco = getUsers().filter(u => u.active && u.id === parent.LEGACY_CRM_OWNER_ID);
   if (marco.length === 1 && marco[0].id === owner) recoverMarcoCrm(dataPath(), root, parent.DB_JSON_PATH);
   const emptyEnv = join(root, ".empty-env");
   writeFileSync(emptyEnv, "");
@@ -49,6 +49,7 @@ export function tenantEnvironment(owner: string, parent = process.env): NodeJS.P
   env.LISTINGS_DB_PATH = parent.LISTINGS_DB_PATH || dataPath("listings.db");
   env.SHARED_TASK_DB_PATH = parent.SHARED_TASK_DB_PATH || dataPath("shared-tasks.db");
   env.SHARED_DIALER_DB_PATH = parent.SHARED_DIALER_DB_PATH || dataPath("shared-dialer.db");
+  env.WORKSPACE_READ_GRANTS = parent.WORKSPACE_READ_GRANTS || "[]";
   env.TENANT_MEMBER = getUsers().find(u => u.id === owner)?.name.trim().split(/\s+/)[0].toLowerCase() || owner;
   env.AUTH_DB_PATH = parent.AUTH_DB_PATH || dataPath("auth.db");
   env.USERS_JSON_PATH = parent.USERS_JSON_PATH || join(dirname(parent.DB_JSON_PATH || dataPath("db.json")), "users.json");
@@ -217,7 +218,7 @@ export function accountMiddleware(sessionUser: (req: Request) => CRMUser | null,
     // existing public webhook contract stays unchanged.
     if (isSharedInbound(req.method, req.path)) return next();
     if (isSharedAutomationConsole(req.path)) {
-      if (user && ["marco","wesley","carlos"].includes(user.name.trim().split(/\s+/)[0].toLowerCase()) || machine(req) || internal(req)) return next();
+      if (user && (process.env.SHARED_CONSOLE_USER_IDS || "").split(",").includes(user.id) || machine(req) || internal(req)) return next();
       res.status(401).json({error:"Sign in to view the shared automation console"}); return;
     }
     if (identityPath(req.path)) return next();
@@ -247,7 +248,7 @@ export function accountMiddleware(sessionUser: (req: Request) => CRMUser | null,
       }catch(e){res.status(400).json({error:(e as Error).message});}return;
     }
     if (user && req.path === "/api/account/workspaces" && req.method === "GET") {
-      res.json({workspaces:getUsers().filter(u => canViewWorkspace(user,u.id)).map(u => ({id:u.id,name:u.name,readOnly:false}))}); return;
+      res.json({workspaces:getUsers().filter(u => canViewWorkspace(user,u.id)).map(u => ({id:u.id,name:u.name,readOnly:u.id!==user.id}))}); return;
     }
     if (!user) { res.status(401).json({ error: "Sign in to an individual account. Shared tokens and unscoped integrations are unavailable." }); return; }
     try {
@@ -257,9 +258,9 @@ export function accountMiddleware(sessionUser: (req: Request) => CRMUser | null,
   };
 }
 
-export function accountUpgrade(req: IncomingMessage, socket: any, head: Buffer, user: CRMUser | null): boolean {
+export function accountUpgrade(req: IncomingMessage, socket: any, head: Buffer, user: CRMUser | null, currentUser: () => CRMUser | null): boolean {
   if (!isTenantGateway()) return false;
-  if (!user || user.mustChangePassword) { socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n"); return true; }
+  if (!user?.active || user.mustChangePassword) { socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n"); return true; }
   void ensureWorker(user.id).then(port => {
     if (socket.destroyed) return;
     const upstream = net.connect(port, "127.0.0.1", () => {
@@ -267,6 +268,12 @@ export function accountUpgrade(req: IncomingMessage, socket: any, head: Buffer, 
         .map(([k,v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`).join("\r\n") + "\r\n\r\n");
       if (head.length) upstream.write(head); socket.pipe(upstream).pipe(socket);
     });
+    const check = setInterval(() => {
+      const current = currentUser();
+      if (!current?.active || current.id !== user.id || current.mustChangePassword) socket.destroy();
+    }, 5000);
+    check.unref();
+    socket.once("close", () => clearInterval(check));
     upstream.on("error", () => socket.destroy()); socket.on("error", () => upstream.destroy()); socket.on("close", () => upstream.destroy());
   }).catch(() => socket.destroy());
   return true;

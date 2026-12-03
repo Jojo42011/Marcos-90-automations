@@ -389,6 +389,13 @@ function People({ snapshot }: { snapshot: any }) {
     }));
   }, [snapshot.people, snapshot.leads]);
 
+  const added = useMemo(() => {
+    const now = Date.now();
+    const ages = snapshot.leads.map((lead: Row) => now - Date.parse(lead.createdAt));
+    const count = (days: number) => ages.filter((age: number) => age >= 0 && age < days * 86400000).length;
+    return { week: count(7), fortnight: count(14) };
+  }, [snapshot.leads]);
+
   const categories = [
     ["all", "All People"],
     ["client", "Clients"],
@@ -568,6 +575,9 @@ function People({ snapshot }: { snapshot: any }) {
                   {query || scope !== "all" || source !== "all" || status !== "all"
                     ? " matching your filters"
                     : " in your CRM workspace"}
+                </Text>}
+                {snapshot.dataReady && bucket === "all" && <Text type="supporting" color="secondary">
+                  Workspace leads added in 7 days: {added.week} / 14 days: {added.fortnight}
                 </Text>}
               </VStack>
               <HStack gap={2}>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),dir=mkdtempSync(join(tmpdir(),'harvey-continuation-'));
@@ -9,6 +9,11 @@ Object.assign(process.env,{TENANT_DATA_ROOT:dir,HARVEY_WORK_DIR:join(dir,'work')
 global.fetch=()=>{throw new Error('External requests forbidden in continuation fixture');};
 const S=require('../dist/src/harvey/work/store.js'),J=require('../dist/src/harvey/work/jobs.js'),{TurnVerification}=require('../dist/src/harvey/reliability.js');
 const chat=S.createChat('alice',{}),job=J.enqueueJob('alice',chat.id,{requestId:'render-once',message:'Finish the existing composite without starting over'});
+// The gateway enqueues work; only the active owner's worker executes it.
+await J.executeJob('alice',job.id,()=>{throw Error('Gateway must not run a job');});
+assert.equal(S.get('job','alice',job.id).status,'queued');
+process.env.TENANT_OWNER_ID='alice';
+writeFileSync(join(dir,'users.json'),JSON.stringify([{id:'alice',name:'Alice',email:'alice@example.invalid',role:'agent',active:true}]));
 let generated=0,checks=0;
 const executor=async(owner,c,prompt,opts)=>{
  assert.equal(owner,'alice');assert.equal(c.id,chat.id);assert(opts.allowContinuation);

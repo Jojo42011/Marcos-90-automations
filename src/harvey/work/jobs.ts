@@ -1,3 +1,4 @@
+import {getAccountUserById} from "../../core/users.js";
 import { createHash, randomUUID } from "crypto";
 import { append, Chat, get, list, owners, put, text, workDb } from "./store.js";
 import { canResumeFromReceipts, type Receipt } from "../reliability.js";
@@ -61,6 +62,13 @@ export async function executeJob(owner:string,id:string,executor=runChat) {
   let job=get<WorkJob>("job",owner,id);
   const due=(j:WorkJob)=>j.status==="queued"||j.status==="waiting"&&!!j.nextRunAt&&Date.parse(j.nextRunAt)<=Date.now();
   if(!due(job))return;
+  if(process.env.ACCOUNT_ISOLATION==="true"){
+    if(process.env.TENANT_OWNER_ID!==owner)return;
+    if(!getAccountUserById(owner)?.active || (job.actorId && job.actorId!==owner)){
+      put("job",owner,{...job,status:"needs_attention",updatedAt:new Date().toISOString(),result:{text:"Account authorization requires review.",needsAttention:true}});
+      return;
+    }
+  }
   if(workDb().prepare("SELECT 1 FROM locks WHERE owner=? AND chat=?").get(owner,job.chatId))return;
   job=workDb().transaction(()=>{const current=get<WorkJob>("job",owner,id);if(!due(current))return null;return put("job",owner,{...current,status:"running" as const,updatedAt:new Date().toISOString()});}).immediate();
   if(!job)return;
@@ -130,8 +138,12 @@ export async function executeJob(owner:string,id:string,executor=runChat) {
     clearTimeout(timer);controllers.delete(key(owner,id));job.updatedAt=new Date().toISOString();put("job",owner,job);
   }
 }
+function jobOwners(): string[] {
+  if(process.env.TENANT_OWNER_ID) return [process.env.TENANT_OWNER_ID];
+  return process.env.ACCOUNT_ISOLATION==="true" ? [] : owners("job");
+}
 export function recoverJobs() {
-  for(const owner of owners("job"))for(const job of list<WorkJob>("job",owner)) {
+  for(const owner of jobOwners())for(const job of list<WorkJob>("job",owner)) {
     if(process.env.TENANT_OWNER_ID && process.env.TENANT_OWNER_ID!==owner)continue;
     const plan=list<any>("task_plan",owner).find(p=>p.chatId===job.chatId&&p.requestId===job.id);
     const unfinished=!!plan&&!plan.blocker&&(plan.nextStep??0)<plan.steps.length;
@@ -145,6 +157,6 @@ export function recoverJobs() {
 let started=false;
 export function startJobWorker() {
   if(started)return;started=true;recoverJobs();
-  const pump=()=>{for(const owner of owners("job"))for(const job of list<WorkJob>("job",owner))if(["queued","waiting"].includes(job.status))void executeJob(owner,job.id).catch(()=>{});};
+  const pump=()=>{for(const owner of jobOwners())for(const job of list<WorkJob>("job",owner))if(["queued","waiting"].includes(job.status))void executeJob(owner,job.id).catch(()=>{});};
   pump();const timer=setInterval(pump,2000);timer.unref();
 }

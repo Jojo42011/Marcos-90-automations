@@ -2,7 +2,7 @@ import http from "node:http";
 import type {Request,Response} from "express";
 import type {CRMUser} from "./types.js";
 import {getUsers} from "./users.js";
-import {canViewWorkspace,memberName} from "./workspaceAccess.js";
+import {canViewWorkspace,workspaceReadAllowed,canManageSharedResource} from "./workspaceAccess.js";
 import {accountReference,businessPath,combinedRead,combineValues,decodeReferences,scopeRecords} from "./accountFederation.js";
 import {workDb} from "../harvey/work/store.js";
 import {accountBridgeUser,accountBridgeToken} from "./accountBridge.js";
@@ -46,7 +46,7 @@ function workOwner(path:string,body:any,actor:CRMUser):string|undefined {
   return allowed[0].owner;
 }
 export async function proxyAccount(req:Request,res:Response,actor:CRMUser,ensureWorker:(owner:string)=>Promise<number>) {
-  const combined=memberName(actor)==="carlos";
+  const combined=getUsers().some(u=>u.id!==actor.id && canViewWorkspace(actor,u.id));
   const originalBody=await readAccountJson(req), owners=new Set<string>();
   const bodyValue=decodeReferences(originalBody,actor,owners);
   const url=new URL(req.originalUrl,"http://account.local");
@@ -99,6 +99,7 @@ export async function proxyAccount(req:Request,res:Response,actor:CRMUser,ensure
   }
   const target=getUsers().find(u=>u.id===owner);
   if(!target || !canViewWorkspace(actor,owner))throw new Error("Account unavailable");
+  if(owner!==actor.id && !workspaceReadAllowed(req.method,req.path) && !canManageSharedResource(actor,owner,req.method,req.path)) throw Object.assign(new Error("This workspace grant is read-only"),{status:403});
   const port=await ensureWorker(owner);
   const upstream=http.request({host:"127.0.0.1",port,path,method:req.method,headers:headers(req,body,owner)},incoming=>{
     if((combined && businessPath(req.path) || req.path.startsWith("/api/harvey/")) && String(incoming.headers["content-type"]).includes("application/json")) {
