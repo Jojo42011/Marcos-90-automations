@@ -3726,7 +3726,7 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
   try {
     const { planLeadImport, applyLeadImport } = await import("./core/leadCsvImport.js");
     const plan = await planLeadImport(csv, {
-      defaultIntent: body.defaultIntent === "seller" ? "seller" : undefined,
+      defaultIntent: body.defaultIntent === "buyer_seller" ? "buyer_seller" : body.defaultIntent === "seller" ? "seller" : undefined,
       headerOverrides: body.headerOverrides && typeof body.headerOverrides === "object" ? Object.fromEntries(Object.entries(body.headerOverrides).filter((entry): entry is [string,string]=>typeof entry[1]==="string")) : undefined,
       defaultSource: typeof body.source === "string" && body.source.trim() ? body.source.trim() : undefined,
       tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
@@ -3752,6 +3752,15 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
       return;
     }
     if (plan.errors.length) { res.status(422).json({error:plan.errors.join(" · ")}); return; }
+    const operator = sessionUserSync(req);
+    if (operator) {
+      for (const write of plan._writes) {
+        if (write.create) {
+          write.create.assignedUserId = operator.id;
+          write.create.assignedUserName = operator.name;
+        }
+      }
+    }
     const result = await applyLeadImport(plan);
     res.json({ ok: true, dryRun: false, ...result });
   } catch (err) {
@@ -11652,6 +11661,41 @@ app.get("/api/tracker/schema", (_req, res) => {
     buyerStageLegacy: BUYER_STAGE_LEGACY,
   });
 });
+
+// People edits the linked deal in the same store as Tracker.
+app.route("/api/crm/lead/:id/pipeline")
+  .get(peoplePipeline)
+  .patch(express.json({ limit: "4kb" }), peoplePipeline);
+
+async function peoplePipeline(req: express.Request, res: express.Response) {
+  if (!dashboardTokenOk(req)) { res.sendStatus(401); return; }
+  const lead = await getLeadById(String(req.params.id));
+  const user = sessionUserSync(req);
+  if (!lead || (user && user.id !== tenantOwner() && user.id !== lead.assignedUserId && !user.assignedLeadIds?.includes(lead.id))) {
+    res.sendStatus(404); return;
+  }
+  const { getTrackerDb, getTrackerRecordByLead } = await import("./core/trackerStore.js");
+  const db = getTrackerDb();
+  const links = db.prepare("SELECT id FROM tracker_records WHERE lead_id = ? LIMIT 2").all(lead.id);
+  if (links.length > 1) { res.status(409).json({ error: "Multiple tracker deals. Choose the deal in Tracker." }); return; }
+  let deal = getTrackerRecordByLead(lead.id);
+  if (deal?.assignedTo && deal.assignedTo !== lead.assignedUserName) {
+    res.status(409).json({ error: "Review the tracker assignment." }); return;
+  }
+  const sides = deal?.sides ?? (lead.crmIntent === "buyer_seller" ? ["buyer", "seller"] :
+    lead.crmIntent === "seller" || lead.crmIntent === "buyer" ? [lead.crmIntent] : []);
+  if (req.method === "PATCH") {
+    const { side, stage } = req.body ?? {};
+    if (!sides.includes(side) || !(side === "seller" ? SELLER_STAGES : BUYER_STAGES).some(s => s.key === stage)) {
+      res.status(400).json({ error: "Choose a stage for this pipeline." }); return;
+    }
+    if (deal) deal = setTrackerStage(deal.id, side, stage);
+    else deal = createTrackerRecord({ leadId: lead.id, name: lead.name || "Unnamed", sides,
+      assignedTo: lead.assignedUserName || undefined, source: lead.source || undefined,
+      [side === "seller" ? "sellerStage" : "buyerStage"]: stage });
+  }
+  res.json({ sides, buyer: deal?.buyerStage ?? "", seller: deal?.sellerStage ?? "" });
+}
 
 app.get("/api/tracker/records", (req, res) => {
   const q = req.query as Record<string, string | undefined>;

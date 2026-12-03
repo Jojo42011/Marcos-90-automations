@@ -70,6 +70,7 @@ function emailKey(raw: string): string {
 }
 
 function intentOf(raw: string): CrmIntent {
+  if (/^both$/i.test(raw) || (/buy/i.test(raw) && /sell/i.test(raw))) return "buyer_seller";
   return /sell/i.test(raw) ? "seller" : "buyer";
 }
 

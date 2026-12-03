@@ -31,9 +31,24 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  assert.equal(mapped.create,1);assert.equal(mapped.sample[0].name,'Finley Example');assert.deepEqual(mapped.unmappedHeaders,[]);
  const stale=await fetch(B+importPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...custom,apply:true,reviewId:'stale'})});
  assert.equal(stale.status,409);
+ for (const [lead,side,first,next] of [
+   ["fiction-0","buyer","nurture","appointment_set"],
+   ["fiction-1","seller","cma_requested","listing_appointment_set"]]) {
+   const pipeline = "/api/crm/lead/"+lead+"/pipeline";
+   await api(pipeline,"PATCH",{side,stage:first});
+   const records=(await api("/api/tracker/records")).records.filter(r=>r.leadId===lead);
+   assert.equal(records.length,1);
+   assert.equal(records[0][side+"Stage"],first);
+   await api("/api/tracker/records/"+records[0].id+"/stage","POST",{side,stage:next});
+   assert.equal((await api(pipeline))[side],next);
+   const wrong=await fetch(B+pipeline,{method:"PATCH",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({side,stage:side==="buyer"?"listing_appointment_set":"actively_showing"})});
+   assert.equal(wrong.status,400);
+ }
  browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM||undefined,headless:true});
  for(const width of [1280,480]){
- const page=await browser.newPage({viewport:{width,height:900}});
+ const context=await browser.newContext({viewport:{width,height:900}});
+ const page=await context.newPage();
  await page.context().addCookies([{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
  await page.route('**/*',r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
  if(process.env.PREVIEW_THEME)await page.route('**/api/account/preferences',r=>r.fulfill({json:{preferences:{theme:process.env.PREVIEW_THEME,accent:'#a92028',density:'comfortable',fontSize:14,reducedMotion:true}}}));
@@ -81,6 +96,22 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await page.locator('#crm-pages').getByRole('button',{name:'People',exact:true}).click();
  const f=crm.frameLocator('iframe[title="People and contact profiles"]');
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
+ const buyerStage=f.getByRole("combobox",{name:/buyer stage for Alex Rivera/i});
+ await buyerStage.click();
+ const stageName=width===1280?"Showing":"Nurture";
+ await f.getByRole("option",{name:stageName,exact:true}).click();
+ await page.waitForFunction(async expected => (await (await fetch("/api/crm/lead/fiction-0/pipeline")).json()).buyer===expected,width===1280?"actively_showing":"nurture");
+ if(width===1280){
+   const board=await page.context().newPage();
+   await board.route("**/*",r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
+   await board.goto(B+"/tracker?side=buyer");
+   await board.locator('[data-stage="actively_showing"] article[aria-label="Open Alex Rivera"]').click();
+   await board.locator('[data-rail="buyer"] button[data-stage="under_contract"]').click();
+   await board.waitForFunction(async () => (await (await fetch("/api/crm/lead/fiction-0/pipeline")).json()).buyer==="under_contract");
+   await board.close();
+   await buyerStage.focus();
+   await buyerStage.filter({hasText:"Under Contract"}).waitFor();
+ }
  await f.getByText('No follow-up scheduled',{exact:true}).first().waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-people-'+width+'.png')});
  await f.getByRole('button',{name:'Referral',exact:true}).first().click();
@@ -105,7 +136,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await addForm.getByRole('button',{name:'Cancel'}).click();
  await f.getByRole('button',{name:'Import people',exact:true}).click();
  const dialog=f.getByRole('dialog');
- const csvFixture=('Name,Phone,Tags,Source\nAvery Example,2025550142,Expired,Mojo\nAvery Duplicate,2025550142,Expired,Mojo'.replaceAll('0142',width===1280?'0142':'0143'));
+ const csvFixture=('Name,Phone,Tags,Source,Intent\nAvery Example,2025550142,Expired,Mojo,buyer_seller\nAvery Duplicate,2025550142,Expired,Mojo,buyer_seller'.replaceAll('0142',width===1280?'0142':'0143'));
  const csvDrop=await dialog.locator('.csv-drop').evaluateHandle((_,text)=>{const data=new DataTransfer();data.items.add(new File([text],'expired-fiction.csv',{type:'text/csv'}));return data},csvFixture);
  await dialog.locator('.csv-drop').dispatchEvent('drop',{dataTransfer:csvDrop});
  await dialog.getByText('expired-fiction.csv',{exact:true}).waitFor();
@@ -118,6 +149,16 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
    await dialog.waitFor({state:'hidden'});
    await f.getByRole('navigation',{name:'Tabs'}).getByRole('button',{name:'Expired',exact:true}).click();
    await f.getByRole('button',{name:'Avery Example',exact:true}).waitFor();
+   for(const [side,title] of [["Buyer","Showing"],["Seller","Active on MLS"]]){
+     const control=f.getByRole("combobox",{name:new RegExp(side+" stage for Avery Example","i")});
+     await control.click();
+     await f.getByRole("option",{name:title,exact:true}).click();
+     await control.filter({hasText:title}).waitFor();
+   }
+   const imported=(await api("/api/tracker/records")).records.filter(r=>r.name==="Avery Example");
+   assert.equal(imported.length,1);
+   assert.equal(imported[0].buyerStage,"actively_showing");
+   assert.equal(imported[0].sellerStage,"active_on_mls");
    if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'expired-list-1280.png')});
    await f.getByRole('button',{name:'All',exact:true}).click();
  }else await dialog.getByRole('button',{name:'Cancel'}).click();

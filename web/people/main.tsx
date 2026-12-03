@@ -68,9 +68,6 @@ const label = (s: any) => {
   );
 };
 
-const stageText = (row: Row, options: {value:string,label:string}[]) =>
-  options.find(o=>o.value === (row.crmStage || row.stage))?.label || label(row.crmStage || row.stage || row.stageLabel);
-
 const date = (s: any) =>
   s && !isNaN(Date.parse(s))
     ? new Intl.DateTimeFormat(undefined, {
@@ -314,7 +311,7 @@ function Intake({mode, close, refresh}: {mode:"add"|"csv";close:()=>void;refresh
       {unmapped.map(column=><Selector key={column} label={"Map "+column} value={headerOverrides[column]===column?"ignore":headerOverrides[column] || "ignore"}
         options={["ignore","Name","First name","Last name","Phone","Phone 2","Email","Address","City","Source","Tags","Notes","Intent"].map(value=>({value,label:value==="ignore"?"Leave unmapped":value}))}
         onChange={value=>setHeaderOverrides(previous=>({...previous,[column]:value==="ignore"?column:value}))}/>)}
-      <Selector label="Lead type when missing" value={defaultIntent} onChange={setDefaultIntent} options={[{value:"buyer",label:"Buyer"},{value:"seller",label:"Seller"}]}/>
+      <Selector label="Lead type when missing" value={defaultIntent} onChange={setDefaultIntent} options={[{value:"buyer",label:"Buyer"},{value:"seller",label:"Seller"},{value:"buyer_seller",label:"Buyer and seller"}]}/>
       <TextInput label="Default source" value={source} onChange={setSource}/>
       <TextInput label="Tags for new leads" description="Separate tags with commas. Use Expired for the expired calling list." value={tags} onChange={setTags}/>
     </VStack></fieldset>
@@ -326,6 +323,45 @@ function Intake({mode, close, refresh}: {mode:"add"|"csv";close:()=>void;refresh
     <HStack gap={2}>{reviewed && <Button label="Back to fields" onClick={()=>setPlan(null)}/>}<Button label="Cancel" isDisabled={busy} onClick={close}/><Button label={reviewed?"Apply reviewed changes":"Preview"} variant="primary" isLoading={busy}
     isDisabled={busy || !(mode==="csv"?csv.trim():(phone.trim()||email.trim())) || (reviewed && (Boolean(plan?.errors?.length) || (!plan?.create && !plan?.enrich)))} onClick={submit}/></HStack>
     </VStack></Dialog>
+}
+
+let pipelineSchema: Promise<Row> | undefined;
+function PipelineStage({lead}: {lead: Row}) {
+  const [facts,setFacts] = useState<Row>();
+  const [schema,setSchema] = useState<Row>();
+  const [error,setError] = useState("");
+  const [saving,setSaving] = useState(false);
+  const path = "/api/crm/lead/" + encodeURIComponent(lead.id) + "/pipeline";
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      pipelineSchema ??= api("/api/tracker/schema").catch(e => { pipelineSchema = undefined; throw e; });
+      Promise.all([pipelineSchema,api(path)]).then(([options,state]) => {
+        if (active) { setSchema(options); setFacts(state); setError(""); }
+      }).catch(e => { if (active) setError(e.message); });
+    };
+    refresh();
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("crm-tracker-refresh") : null;
+    if (channel) channel.onmessage = refresh;
+    const sync = (event: Event) => { const change = (event as CustomEvent).detail; if (change.path === path) setFacts(change.state); };
+    window.addEventListener("pipeline-save",sync);
+    window.addEventListener("focus",refresh);
+    return () => { active = false; channel?.close(); window.removeEventListener("pipeline-save",sync); window.removeEventListener("focus",refresh); };
+  },[path]);
+  if (error) return <Text type="supporting">{error}</Text>;
+  if (!facts || !schema) return <Text type="supporting">Loading…</Text>;
+  if (!facts.sides.length) return <Text type="supporting">Set buyer or seller intent</Text>;
+  return <VStack gap={1}>{facts.sides.map((side:string) =>
+    <HStack key={side} gap={1} vAlign="center">{facts.sides.length > 1 && <Text type="supporting">{label(side)}</Text>}<Selector variant="ghost" isDisabled={saving} label={label(side)+" stage for "+lead.name}
+      isLabelHidden value={facts[side]} options={[
+        {value:"",label:"Set stage"}, ...schema[side+"Stages"].map((s:Row)=>({value:s.key,label:s.label}))]}
+      onChange={async stage => {
+        if (!stage || stage === facts[side]) return;
+        setSaving(true);
+        try { const state = await api(path,"PATCH",{side,stage}); window.dispatchEvent(new CustomEvent("pipeline-save",{detail:{path,state}}));
+          if (typeof BroadcastChannel === "function") { const channel = new BroadcastChannel("crm-tracker-refresh"); channel.postMessage("refresh"); channel.close(); } } catch(e:any) { setError(e.message); }
+        finally {setSaving(false);}
+      }} /></HStack>)}</VStack>;
 }
 
 function People({ snapshot }: { snapshot: any }) {
@@ -474,33 +510,12 @@ function People({ snapshot }: { snapshot: any }) {
       await bridge.refresh(); setEditing(null);
     } catch (e: any) { setSaveError(e.message); } finally { setSaving(false); }
   };
-  const [changingStage, setChangingStage] = useState("");
-  const saveStage = async (r: Row, value: string) => {
-    if (changingStage || value === (r.crmStage || r.stage)) return;
-    setChangingStage(r.id);
-    setError("");
-    try {
-      await api("/api/crm/lead/" + encodeURIComponent(r.id), "PATCH", { crmStage: value });
-      await bridge.refresh();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setChangingStage("");
-    }
-  };
   const columns = [
     { key:"name", header:"Person", renderCell:(r: Row) => <VStack gap={1}>
       <HStack gap={2} vAlign="center"><input type="checkbox" aria-label={"Select "+r.name} checked={selected.includes(r.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,r.id]:ids.filter(id=>id!==r.id))}/><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
       <Text type="supporting">{[r.crmIntent && label(r.crmIntent),displaySource(r.source)].filter(Boolean).join(" · ") || "Source not recorded"}</Text>
 </VStack> },
-    { key:"stage", width:proportional(1.25,{minWidth:125}), header:"Stage", renderCell:(r: Row) => <VStack gap={1}>
-      <HStack><Selector label={"Stage for " + r.name} isLabelHidden variant="ghost"
-        isDisabled={Boolean(changingStage)} value={r.crmStage || r.stage || ""}
-        options={withCurrent(snapshot.stageOptions, r.crmStage || r.stage || "")}
-        onChange={value => saveStage(r,value)} /></HStack>
-        {r.latestStageChange?.to === (r.crmStage || r.stage) && Number.isFinite(Date.parse(r.latestStageChange.at)) ?
-          <Text type="supporting" color="secondary">Since {new Date(r.latestStageChange.at).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</Text> : null}
-      </VStack> },
+    { key:"stage", width:proportional(1.25,{minWidth:125}), header:"Stage", renderCell:(r: Row) => <PipelineStage key={r.id} lead={r}/> },
     { key:"touch", header:"Last touch", renderCell:(r: Row) => {
       const touch = lastTouch(r,followUps.metrics?.[r.id]);
       return <VStack gap={1}><Text>{touch?.title || (followUps.metrics ? "No recorded touch" : "Unavailable")}</Text>
@@ -801,7 +816,6 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
       source: lead.source || "",
       crmIntent: lead.crmIntent || lead.intent || "buyer",
       crmStatus: lead.crmStatus || "new",
-      crmStage: lead.crmStage || lead.stage || "new_lead",
       tags: (lead.tags || []).join(", "),
     });
     setEdit(true);
@@ -924,9 +938,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
           </HStack>
           <MetadataList>
             <MetadataListItem label="Stage">
-              <Text>
-                {stageText(lead, snapshot.stageOptions)}
-              </Text>
+              <PipelineStage key={lead.id} lead={lead}/>
             </MetadataListItem>
             <MetadataListItem label="Status">
               <Text>{label(lead.crmStatus || lead.statusDisp)}</Text>
@@ -1087,7 +1099,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
                 </HStack>
               </header>
               <div className="person-priorities">
-                <VStack gap={1}><Text type="supporting" color="secondary">Pipeline stage</Text><Text weight="semibold">{stageText(lead, snapshot.stageOptions)}</Text></VStack>
+                <VStack gap={1}><Text type="supporting" color="secondary">Pipeline stage</Text><PipelineStage key={lead.id} lead={lead}/></VStack>
                 <Fact title="Last touch" value={latest ? latest.title + " · " + date(latest.at) : followUps.metrics ? "No recorded touch" : "Unavailable"} />
                 <VStack gap={2}><Fact title="Next task" value={scheduleText(scheduled?.task, Boolean(followUps.schedules))} /><Button label="Add follow-up" size="sm" variant="primary" onClick={() => setSchedule("call")} /></VStack>
                 <Fact title="Upcoming appointment" value={upcomingShowing ? [showing.address,date(showing.scheduledAt)].filter(Boolean).join(" · ") : scheduleText(scheduled?.appointment, Boolean(followUps.schedules))} />
@@ -1243,7 +1255,7 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
             label="Intent"
             value={form.crmIntent}
             onChange={(v) => change("crmIntent", v)}
-            options={["buyer", "seller", "both"].map((v) => ({
+            options={["buyer", "seller", "buyer_seller"].map((v) => ({
               value: v,
               label: label(v),
             }))}
@@ -1253,12 +1265,6 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
             value={form.crmStatus}
             onChange={(v) => change("crmStatus", v)}
             options={withCurrent(snapshot.statusOptions, form.crmStatus)}
-          />
-          <Selector
-            label="Pipeline stage"
-            value={form.crmStage}
-            onChange={(v) => change("crmStage", v)}
-            options={withCurrent(snapshot.stageOptions, form.crmStage)}
           />
           <TextInput
             label="Opportunity tags"
