@@ -47,6 +47,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:f
  assert.equal(unassigned.sample[0].matchedLeadId,undefined);
  const denied=await fetch(B+"/api/crm/lead/fiction-4/pipeline",{method:"PATCH",headers:fixtureHeaders,body:JSON.stringify({side:"buyer",stage:"closed"})});
  assert.equal(denied.status,404);
+ assert.deepEqual(await denied.json(),{error:"Stage requires ownership review."});
  const restricted={csv:'Name,Phone,Do Not Call\nFinley Example,2025550179,Yes'};
  const held=await api(importPath,'POST',restricted);assert.match(held.errors[0],/Contact-policy/);
  const heldApply=await fetch(B+importPath,{method:'POST',headers:fixtureHeaders,body:JSON.stringify({...restricted,apply:true})});

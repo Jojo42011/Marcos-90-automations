@@ -11693,7 +11693,7 @@ async function peoplePipeline(req: express.Request, res: express.Response) {
   const lead = await getLeadById(String(req.params.id));
   const user = sessionUserSync(req);
   if (!lead || !canEditMatchedLead(user, lead)) {
-    res.sendStatus(404); return;
+    res.status(404).json({ error: "Stage requires ownership review." }); return;
   }
   const { getTrackerDb, getTrackerRecordByLead } = await import("./core/trackerStore.js");
   const db = getTrackerDb();
