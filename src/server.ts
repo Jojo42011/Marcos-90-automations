@@ -2364,6 +2364,38 @@ app.get("/api/brivity/people", async (req, res) => {
  * header of core/brivityImport.ts.
  */
 // Office exports are provisioned privately outside the public tree. Requests cannot choose a file or account.
+// Uploads accept only independently pinned artifacts inside the bound owner's tenant.
+app.post("/api/brivity/workbook/source/:kind", (req,res,next)=>{
+  const owner=tenantOwner();
+  const user=sessionUserSync(req);
+  if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
+    res.sendStatus(403); return;
+  }
+  if (!req.is("application/octet-stream") || req.headers["sec-fetch-site"]==="cross-site") {
+    res.sendStatus(415); return;
+  }
+  next();
+}, express.raw({type:"application/octet-stream",limit:"16mb",inflate:false}), async (req,res)=>{
+  const kind=req.params.kind;
+  if(kind!=="workbook" && kind!=="ownership"){res.sendStatus(404);return;}
+  const expected=kind==="workbook"?process.env.BRIVITY_WORKBOOK_XLSX_SHA256:process.env.BRIVITY_WORKBOOK_CSV_SHA256;
+  const bytes=req.body;
+  const {createHash}=await import("node:crypto");
+  if(!Buffer.isBuffer(bytes) || !expected || createHash("sha256").update(bytes).digest("hex")!==expected){
+    res.status(409).json({error:"Source fingerprint mismatch."});return;
+  }
+  const {mkdir,writeFile,readFile}=await import("node:fs/promises");
+  const directory=dataPath("brivity-migration");
+  const path=dataPath("brivity-migration",kind==="workbook"?"source.xlsx":"ownership.csv");
+  try {
+    await mkdir(directory,{recursive:true,mode:0o700});
+    try {await writeFile(path,bytes,{flag:"wx",mode:0o600,flush:true});}
+    catch(error){if((error as NodeJS.ErrnoException).code!=="EEXIST") throw error;}
+    if(!(await readFile(path)).equals(bytes)) throw Error("Stored artifact differs");
+    res.sendStatus(204);
+  } catch {res.status(409).json({error:"Private source storage verification failed."});}
+});
+
 app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,res)=>{
   const user=sessionUserSync(req);
   const owner=tenantOwner();
