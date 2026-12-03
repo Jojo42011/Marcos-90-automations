@@ -2365,6 +2365,14 @@ app.get("/api/brivity/people", async (req, res) => {
  */
 // Office exports are provisioned privately outside the public tree. Requests cannot choose a file or account.
 // Uploads accept only independently pinned artifacts inside the bound owner's tenant.
+app.get("/api/brivity/workbook/review", async (req,res)=>{
+  const owner=tenantOwner(), user=sessionUserSync(req);
+  if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
+    res.sendStatus(403);return;
+  }
+  const {workbookReviewPage}=await import("./core/workbookReviewPage.js");
+  res.set("Cache-Control","no-store").type("html").send(workbookReviewPage);
+});
 app.get("/api/brivity/workbook/contact/:id/archive", async (req,res)=>{
   const owner=tenantOwner();
   const user=sessionUserSync(req);
@@ -2388,7 +2396,7 @@ app.post("/api/brivity/workbook/source/:kind", (req,res,next)=>{
     res.sendStatus(415); return;
   }
   next();
-}, express.raw({type:"application/octet-stream",limit:"16mb",inflate:false}), async (req,res)=>{
+}, express.raw({type:"application/octet-stream",limit:"36mb",inflate:false}), async (req,res)=>{
   const kind=req.params.kind;
   if(kind!=="workbook" && kind!=="ownership"){res.sendStatus(404);return;}
   const expected=kind==="workbook"?process.env.BRIVITY_WORKBOOK_XLSX_SHA256:process.env.BRIVITY_WORKBOOK_CSV_SHA256;
