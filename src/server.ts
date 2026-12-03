@@ -2363,6 +2363,100 @@ app.get("/api/brivity/people", async (req, res) => {
  * step that has to avoid db.createLead()'s outbound SMS/email hooks — see the
  * header of core/brivityImport.ts.
  */
+// Office exports are provisioned privately outside the public tree. Requests cannot choose a file or account.
+// Uploads accept only independently pinned artifacts inside the bound owner's tenant.
+app.get("/api/brivity/workbook/review", async (req,res)=>{
+  const owner=tenantOwner(), user=sessionUserSync(req);
+  if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
+    res.sendStatus(403);return;
+  }
+  const {workbookReviewPage}=await import("./core/workbookReviewPage.js");
+  res.set("Cache-Control","no-store").type("html").send(workbookReviewPage);
+});
+app.get("/api/brivity/workbook/contact/:id/archive", async (req,res)=>{
+  const owner=tenantOwner();
+  const user=sessionUserSync(req);
+  if(!owner || user?.id!==owner || user.role!=="admin"){res.sendStatus(403);return;}
+  const {getLeadById}=await import("./core/db.js");
+  const lead=await getLeadById(req.params.id);
+  if(!lead || lead.assignedUserId!==owner || !lead.brivityWorkbookHash){res.sendStatus(404);return;}
+  try {
+    const {readWorkbookContactArchive}=await import("./core/brivityWorkbook.js");
+    res.set("Cache-Control","no-store").json(readWorkbookContactArchive(dataPath("brivity-migration","review.sqlite"),owner,lead));
+  } catch {res.status(503).json({error:"Source history is unavailable."});}
+});
+
+app.post("/api/brivity/workbook/source/:kind", (req,res,next)=>{
+  const owner=tenantOwner();
+  const user=sessionUserSync(req);
+  if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
+    res.sendStatus(403); return;
+  }
+  if (!req.is("application/octet-stream") || req.headers["sec-fetch-site"]==="cross-site") {
+    res.sendStatus(415); return;
+  }
+  next();
+}, express.raw({type:"application/octet-stream",limit:"36mb",inflate:false}), async (req,res)=>{
+  const kind=req.params.kind;
+  if(kind!=="workbook" && kind!=="ownership"){res.sendStatus(404);return;}
+  const expected=kind==="workbook"?process.env.BRIVITY_WORKBOOK_XLSX_SHA256:process.env.BRIVITY_WORKBOOK_CSV_SHA256;
+  const bytes=req.body;
+  const {createHash}=await import("node:crypto");
+  if(!Buffer.isBuffer(bytes) || !expected || createHash("sha256").update(bytes).digest("hex")!==expected){
+    res.status(409).json({error:"Source fingerprint mismatch."});return;
+  }
+  const {mkdir,writeFile,readFile}=await import("node:fs/promises");
+  const directory=dataPath("brivity-migration");
+  const path=dataPath("brivity-migration",kind==="workbook"?"source.xlsx":"ownership.csv");
+  try {
+    await mkdir(directory,{recursive:true,mode:0o700});
+    try {await writeFile(path,bytes,{flag:"wx",mode:0o600,flush:true});}
+    catch(error){if((error as NodeJS.ErrnoException).code!=="EEXIST") throw error;}
+    if(!(await readFile(path)).equals(bytes)) throw Error("Stored artifact differs");
+    res.sendStatus(204);
+  } catch {res.status(409).json({error:"Private source storage verification failed."});}
+});
+
+app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,res)=>{
+  const user=sessionUserSync(req);
+  const owner=tenantOwner();
+  const mode=req.params.mode;
+  if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
+    res.sendStatus(403); return;
+  }
+  if (mode!=="plan" && mode!=="archive" && mode!=="apply" && mode!=="rehearse") {res.sendStatus(404);return;}
+  try {
+    const {readFile}=await import("node:fs/promises");
+    const {planWorkbook,archiveReviewedWorkbook,workbookLeadRows}=await import("./core/brivityWorkbook.js");
+    const source=await readFile(dataPath("brivity-migration","source.xlsx"));
+    const csv=await readFile(dataPath("brivity-migration","ownership.csv"),"utf8");
+    const {workbookStoreVersion,commitQuietWorkbookBatch,rehearseWorkbookBackup}=await import("./core/db.js");
+    const version=workbookStoreVersion();
+    const leads=await listAllLeads();
+    const plan=await planWorkbook(source,csv,owner,leads);
+    const rows=workbookLeadRows(plan,leads);
+    if(plan.sourceHash!==process.env.BRIVITY_WORKBOOK_SOURCE_HASH){res.status(409).json({error:"Source fingerprint requires verification."});return;}
+    if(mode==="plan"){
+      const contacts=plan.entries.filter(entry=>entry.sheet==="People");
+      const verifiedIds=new Set(contacts.map(entry=>entry.crmId).filter(Boolean));
+      const imported=leads.filter(lead=>verifiedIds.has(lead.id) && lead.assignedUserId===owner && lead.brivityWorkbookHash===plan.sourceHash);
+      const matched=contacts.filter(entry=>entry.crmId).length;
+      res.json({reviewId:plan.reviewId,version,counts:plan.counts,holds:plan.holds,pending:rows.length,
+        newContacts:contacts.length-matched,existingMatches:matched,alreadyImported:imported.length,
+        linkedHistory:imported.reduce((total,lead)=>total+(lead.activity || []).filter(event=>event.meta?.brivityEvent).length,0)});
+      return;
+    }
+    if(req.body?.reviewId!==plan.reviewId){res.status(409).json({error:"Run the account preview again."});return;}
+    if(mode==="apply" && (req.body?.version!==version || workbookStoreVersion()!==version)){res.status(409).json({error:"Account changed. Preview again."});return;}
+    if(mode==="apply" && !rows.length){res.json({activeContactsChanged:0});return;}
+    if(mode==="rehearse"){res.json(rehearseWorkbookBackup());return;}
+    if(mode==="apply" && req.body?.backupFingerprint!==rehearseWorkbookBackup().backupFingerprint){res.status(409).json({error:"Rehearse the current backup first."});return;}
+    const archived=archiveReviewedWorkbook(dataPath("brivity-migration","review.sqlite"),plan,plan.reviewId);
+    const receipt=mode==="apply" ? commitQuietWorkbookBatch(owner,version,rows) : null;
+    res.json({archived,counts:plan.counts,receipt,activeContactsChanged:receipt?.count || 0});
+  } catch {res.status(409).json({error:"Source, account reconciliation or backup verification failed."});}
+});
+
 app.post("/api/brivity/import/plan", express.json({ limit: "16kb" }), async (req, res) => {
   if (!dashboardTokenOk(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;

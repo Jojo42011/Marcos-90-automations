@@ -287,6 +287,9 @@ export async function sendEmail(
   opts: SendEmailOptions,
 ): Promise<{ ok: true; messageId: string; to: string; from: string }> {
   const to = await resolveEmailRecipient(opts.to);
+  const { assertWorkbookEmailAllowed } = await import("../../core/db.js");
+  assertWorkbookEmailAllowed([to, ...(opts.cc || []), ...(opts.bcc || [])]);
+
   const subject = opts.subject.trim();
   const body = opts.body.trim();
   if (!to || !subject || !body) {

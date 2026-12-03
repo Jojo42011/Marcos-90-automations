@@ -902,6 +902,9 @@ function Profile({ lead, snapshot }: { lead: Row; snapshot: any }) {
             />
           </HStack>
           <MetadataList>
+            {lead.brivityWorkbookHash && <MetadataListItem label="Source records">
+              <a href={"/api/brivity/workbook/contact/" + encodeURIComponent(lead.id) + "/archive"} target="_blank" rel="noopener noreferrer">View original Brivity rows</a>
+            </MetadataListItem>}
             <MetadataListItem label="Phone">
               <Text>{lead.phone || "Not collected"}</Text>
             </MetadataListItem>

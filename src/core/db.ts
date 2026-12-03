@@ -1,3 +1,5 @@
+import { verifyCrmMigrationBackup } from "./brivityCrmBackup.js";
+import { createHash } from "node:crypto";
 import { atomicJson } from "./atomicJson.js";
 import { sharedTasksEnabled, sharedTaskList, sharedTaskCreate, sharedTaskUpdate, sharedTaskDelete } from "./sharedTasks.js";
 import { dataPath } from "./tenantData.js";
@@ -707,13 +709,18 @@ export async function createLead(lead: Omit<Lead, "id" | "createdAt" | "updatedA
 export function upsertLeadQuiet(
   input: Omit<Lead, "id" | "createdAt" | "updatedAt"> & { id?: string },
 ): Lead {
+  const lead = stageQuietLead(input);
+  persistToFile();
+  return lead;
+}
+
+function stageQuietLead(input: Parameters<typeof upsertLeadQuiet>[0]): Lead {
   const now = nowIso();
   const existing = input.id ? leadsById.get(input.id) : undefined;
   if (existing) {
     const merged = normalizeCrmDefaults({ ...existing, ...input, id: existing.id, updatedAt: now });
     recordStageChange(existing, merged);
     leadsById.set(existing.id, merged);
-    persistToFile();
     return merged;
   }
   const id = input.id && !leadsById.has(input.id) ? input.id : nextLeadId();
@@ -721,8 +728,98 @@ export function upsertLeadQuiet(
   leadsById.set(id, created);
   leadKeyToId.set(leadKey(created.platform, created.userId), id);
   if (!conversationsByLeadId.has(id)) conversationsByLeadId.set(id, { messages: [] });
-  persistToFile();
   return created;
+}
+
+// This writer runs synchronously inside one tenant process. No CRM request can
+// interleave between the version check, the staged updates and the atomic save.
+export function assertWorkbookEmailAllowed(recipients: string[]) {
+  const addresses = new Set(recipients.flatMap(value =>
+    value.toLowerCase().match(/[\w.%+\-]+@[\w.\-]+\.[a-z]{2,}/g) || []));
+  for (const lead of leadsById.values()) {
+    if (lead.brivitySuppressedEmails?.some(address => addresses.has(address))) {
+      throw Error("Recipient has opted out of email");
+    }
+  }
+}
+
+export function workbookStoreVersion(): string {
+  return createHash("sha256").update(committed).digest("hex");
+}
+
+export function rehearseWorkbookBackup() {
+  const backup = verifyCrmMigrationBackup(DB_PATH,dataPath("brivity-migration","backups"));
+  const fs = require("node:fs") as typeof import("node:fs");
+  const path = require("node:path") as typeof import("node:path");
+  const scratch = fs.mkdtempSync(dataPath("brivity-migration","restore-"));
+  const restored = path.join(scratch,"db.json");
+  try {
+    fs.copyFileSync(backup.backupPath,restored,fs.constants.COPYFILE_EXCL);
+    const bytes = fs.readFileSync(restored);
+    if (createHash("sha256").update(bytes).digest("hex") !== backup.fingerprint ||
+        JSON.stringify(JSON.parse(bytes.toString("utf8"))) !== committed) {
+      throw Error("Restored CRM snapshot differs from active store");
+    }
+    return {backupFingerprint:backup.fingerprint,version:workbookStoreVersion()};
+  } finally {
+    if (fs.existsSync(restored)) fs.unlinkSync(restored);
+    fs.rmdirSync(scratch);
+  }
+}
+
+export function commitQuietWorkbookBatch(owner: string, expectedVersion: string,
+  rows: Parameters<typeof upsertLeadQuiet>[0][]) {
+  if (!owner || owner !== process.env.TENANT_OWNER_ID || expectedVersion !== workbookStoreVersion()) {
+    throw Error("Account or preview changed");
+  }
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row.id || !row.brivityId || row.assignedUserId !== owner || seen.has(row.id)) {
+      throw Error("Invalid workbook identity");
+    }
+    seen.add(row.id);
+    const prior = leadsById.get(row.id);
+    if (prior && (prior.assignedUserId !== owner || prior.platform !== row.platform ||
+      prior.userId !== row.userId || (prior.brivityId && prior.brivityId !== row.brivityId))) {
+      throw Error("Existing identity requires review");
+    }
+    const indexed = leadKeyToId.get(leadKey(row.platform,row.userId));
+    if (indexed && indexed !== row.id) throw Error("Conflicting lead identity");
+  }
+  const backup = verifyCrmMigrationBackup(DB_PATH,dataPath("brivity-migration","backups"));
+  const before = committed;
+  try {
+    for (const row of rows) stageQuietLead(row);
+    persistToFile();
+    return { count: rows.length, beforeFingerprint: backup.fingerprint, afterVersion: workbookStoreVersion() };
+  } catch (error) {
+    committed = before;
+    restoreCommitted();
+    throw error;
+  }
+}
+
+// Internal rollback consumes the receipt from a successful batch. Refuse to
+// overwrite changes made by an operator after that batch committed.
+export function rollbackQuietWorkbookBatch(owner: string,
+  receipt: ReturnType<typeof commitQuietWorkbookBatch>) {
+  if (!owner || owner !== process.env.TENANT_OWNER_ID || receipt.afterVersion !== workbookStoreVersion() ||
+      !/^[a-f0-9]{64}$/.test(receipt.beforeFingerprint)) throw Error("Rollback requires reconciliation");
+  const saved = readFileSync(dataPath("brivity-migration","backups",receipt.beforeFingerprint + ".json"));
+  if (createHash("sha256").update(saved).digest("hex") !== receipt.beforeFingerprint) {
+    throw Error("Rollback backup mismatch");
+  }
+  const prior = JSON.parse(saved.toString("utf8")) as PersistedShape;
+  const previous = committed;
+  try {
+    committed = JSON.stringify(prior);
+    restoreCommitted();
+    atomicJson(DB_PATH, prior);
+  } catch (error) {
+    committed = previous;
+    restoreCommitted();
+    throw error;
+  }
 }
 
 /** Recover contact context without replaying source routing, campaigns or capture automation. */

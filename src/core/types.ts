@@ -325,6 +325,8 @@ export interface StageChange {
 }
 
 export interface Lead {
+  brivityWorkbookHash?: string;
+  brivitySuppressedEmails?: string[];
   stageChanges?: StageChange[];
   id: string;
   platform: string;
