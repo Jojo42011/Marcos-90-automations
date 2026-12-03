@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseCsv } from "./transactionImport.js";
-import type { Lead } from "./types.js";
+import type { Lead, LeadActivity } from "./types.js";
 
 const sheets = ["People","Full History","Texts","Calls","Emails","Notes","Tasks","Appointments","Tags & History"];
 type Fields = Record<string,string>;
@@ -118,7 +118,7 @@ export function archiveReviewedWorkbook(path:string,plan:Awaited<ReturnType<type
       }
       db.prepare("INSERT INTO batch VALUES (?,?,?)").run(plan.owner,plan.sourceHash,reviewId);
       const insert=db.prepare("INSERT INTO source_rows VALUES (?,?,?,?,?)");
-      for(const r of plan.entries) insert.run(r.sheet,r.ordinal,r.sourceId,r.crmId,JSON.stringify(r.fields));
+      for(const r of plan.entries) insert.run(r.sheet,r.ordinal,r.sourceId,workbookContactId(plan.owner,r),JSON.stringify(r.fields));
       if((db.prepare("SELECT count(*) AS n FROM source_rows").get() as any).n!==plan.entries.length) throw Error("Archive verification failed");
       return {added:plan.entries.length,alreadyArchived:0};
     }).immediate();
@@ -126,6 +126,45 @@ export function archiveReviewedWorkbook(path:string,plan:Awaited<ReturnType<type
 }
 
 
+
+function workbookContactId(owner:string,entry:Entry) {
+  return entry.crmId || "brivity-" + digest(JSON.stringify([owner,entry.sourceId]));
+}
+
+const easternClock = new Intl.DateTimeFormat("sv-SE", {timeZone:"America/New_York",
+  year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+
+// Excel serial dates carry the wall clock in the ET-labelled column, without an offset.
+function easternInstant(value:string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return null;
+  const wall=Date.parse(value);
+  const target=value.slice(0,19).replace("T"," ");
+  const matches=[4,5].map(hours=>new Date(wall+hours*3600000)).filter(d=>easternClock.format(d)===target);
+  return matches.length===1 ? matches[0].toISOString() : null;
+}
+
+function profileHistory(entries:Entry[],prior:LeadActivity[] = []) {
+  const result=[...prior];
+  const seen=new Set(prior.map(event=>event.meta?.brivityEvent));
+  // Full History is the chronological source. Detail sheets are retained separately
+  // so a call or text repeated on its channel sheet is displayed only once.
+  for(const entry of entries.filter(entry=>entry.sheet==="Full History")) {
+    const r=entry.fields;
+    const timestamp=easternInstant(r["Date (ET)"] || "");
+    if(!timestamp) continue;
+    const label=r.Type || "Activity";
+    const type:LeadActivity["type"]=/text/i.test(label)?"text_logged":/email/i.test(label)?"email_logged":
+      /call/i.test(label)?"call":/note/i.test(label)?"note":/task/i.test(label)?"task":
+      /appointment/i.test(label)?"appointment":"other";
+    const key=digest(JSON.stringify([entry.sourceId,...Object.entries(r).sort()]));
+    if(seen.has(key)) continue;
+    seen.add(key);
+    result.push({type,timestamp,description:r["Subject / Outcome"] || label,
+      notes:r["Exact Words / Details"] || undefined,subType:label,
+      meta:{source:"Brivity",direction:r.Direction || null,from:r.From || null,to:r.To || null,brivityEvent:key}});
+  }
+  return result;
+}
 
 export function workbookLeadRows(plan: Awaited<ReturnType<typeof planWorkbook>>, leads: Lead[]) {
   const index = new Map(leads.map(lead => [lead.id, lead]));
@@ -144,7 +183,7 @@ export function workbookLeadRows(plan: Awaited<ReturnType<typeof planWorkbook>>,
     }
     const identity = digest(JSON.stringify([plan.owner,entry.sourceId]));
     return [{
-      platform:"brivity", userId:identity, id:"brivity-"+identity, username:null,
+      platform:"brivity", userId:identity, id:workbookContactId(plan.owner,entry), username:null,
       state:FunnelStage.New, crmStatus:"new" as const, crmStage:"new" as const,
       crmPriority:"normal" as const, crmIntent:"unknown" as const, crmCallQueue:"none" as const,
       adCampaign:null, propertyInquired:null, criteria:null, crmNotes:null,
@@ -152,6 +191,20 @@ export function workbookLeadRows(plan: Awaited<ReturnType<typeof planWorkbook>>,
       email:prior?.email || emails[0] || null, source:prior?.source || row.Source || "Brivity",
       brivityId:entry.sourceId, assignedUserId:plan.owner, brivityWorkbookHash:plan.sourceHash,
       brivitySuppressedEmails:[...blocked],
+      tags:[...new Set([...(prior?.tags || []),...(row.Tags || "").split(/[,;\n]/).map(tag=>tag.trim()).filter(Boolean)])],
+      activity:profileHistory(plan.entries.filter(item=>item.sourceId===entry.sourceId),prior?.activity),
     }];
   });
+}
+
+export function readWorkbookContactArchive(path:string, owner:string, lead:Lead) {
+  if (lead.assignedUserId !== owner || !lead.brivityWorkbookHash || !lead.brivityId) return [];
+  const archive=new Database(path,{readonly:true,fileMustExist:true});
+  try {
+    return archive.prepare(`SELECT sheet,ordinal,fields FROM source_rows
+      WHERE crm_id=? AND source_id=? AND EXISTS
+      (SELECT 1 FROM batch WHERE owner=? AND source=?) ORDER BY sheet,ordinal`)
+      .all(lead.id,lead.brivityId,owner,lead.brivityWorkbookHash)
+      .map(value=>{const row=value as {sheet:string;ordinal:number;fields:string};return {...row,fields:JSON.parse(row.fields)};});
+  } finally {archive.close();}
 }

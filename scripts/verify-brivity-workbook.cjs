@@ -98,5 +98,39 @@ test("active tenant writer persists the whole batch and rejects stale and foreig
     const imported=(await db.listAllLeads()).find(l=>l.brivityId==="123");
     plan.entries[0].crmId=imported.id;
     assert.deepEqual(workbookLeadRows(plan,[imported]),[]);
+    const people = [{sheet:"People",sourceId:"fresh",fields:{Name:"New Fixture",Tags:"Buyer"}},
+      {sheet:"People",sourceId:"prior",crmId:"prior",fields:{Name:"Matched Fixture"}}];
+    const evidence = people.flatMap(person => {
+      const fields={"Date (ET)":"2026-07-01T10:00:00.000Z",Type:"Text",Direction:"Received",
+        "Exact Words / Details":"Fictional prior conversation "+person.sourceId};
+      return ["Full History","Texts"].map(sheet=>({...person,sheet,fields}));
+    });
+    const historyPlan={...plan,sourceHash:"history",entries:[...people,...evidence]};
+    const batch=workbookLeadRows(historyPlan,await db.listAllLeads());
+    db.commitQuietWorkbookBatch(plan.owner,db.workbookStoreVersion(),batch);
+    const port=String(32000+Math.floor(Math.random()*12000));
+    const server=require("node:child_process").spawn(process.execPath,[path.resolve(__dirname,"../dist/src/server.js")],{
+      cwd:dir,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot||"",PORT:port,
+      DB_JSON_PATH:process.env.DB_JSON_PATH,TENANT_DATA_ROOT:dir,SITE_LOGIN_ENABLED:"0",NODE_ENV:"test"},stdio:"ignore"});
+    try {
+      const origin="http://127.0.0.1:"+port;
+      let ready=false;
+      for(let attempt=0;attempt<100&&!ready;attempt++){
+        ready=await fetch(origin+"/health").then(r=>r.ok,()=>false);
+        if(!ready)await new Promise(resolve=>setTimeout(resolve,150));
+      }
+      assert.ok(ready,"fixture server started");
+      for(const lead of batch){
+        const response=await fetch(origin+"/api/crm/lead/"+encodeURIComponent(lead.id)+"/timeline");
+        assert.equal(response.status,200);
+        const result=await response.json();
+        const hits=result.items.filter(event=>event.detail?.source==="Brivity");
+        assert.equal(hits.length,1);
+        assert.equal(hits[0].at,"2026-07-01T14:00:00.000Z");
+        assert.equal(hits[0].detail.direction,"Received");
+        assert.match(hits[0].detail.Notes,new RegExp(lead.brivityId+"$"));
+      }
+    } finally {const exited=new Promise(resolve=>server.once("exit",resolve));if(server.kill()) await exited;}
+
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });

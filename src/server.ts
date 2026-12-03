@@ -2365,6 +2365,19 @@ app.get("/api/brivity/people", async (req, res) => {
  */
 // Office exports are provisioned privately outside the public tree. Requests cannot choose a file or account.
 // Uploads accept only independently pinned artifacts inside the bound owner's tenant.
+app.get("/api/brivity/workbook/contact/:id/archive", async (req,res)=>{
+  const owner=tenantOwner();
+  const user=sessionUserSync(req);
+  if(!owner || user?.id!==owner || user.role!=="admin"){res.sendStatus(403);return;}
+  const {getLeadById}=await import("./core/db.js");
+  const lead=await getLeadById(req.params.id);
+  if(!lead || lead.assignedUserId!==owner || !lead.brivityWorkbookHash){res.sendStatus(404);return;}
+  try {
+    const {readWorkbookContactArchive}=await import("./core/brivityWorkbook.js");
+    res.set("Cache-Control","no-store").json(readWorkbookContactArchive(dataPath("brivity-migration","review.sqlite"),owner,lead));
+  } catch {res.status(503).json({error:"Source history is unavailable."});}
+});
+
 app.post("/api/brivity/workbook/source/:kind", (req,res,next)=>{
   const owner=tenantOwner();
   const user=sessionUserSync(req);
