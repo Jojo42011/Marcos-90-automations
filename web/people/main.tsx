@@ -90,7 +90,7 @@ async function api(path: string, method = "GET", body?: unknown) {
     error: "Unexpected response. Please refresh and try again.",
   }));
 
-  if (!r.ok) throw Error(d.error || "This request could not be completed.");
+  if (!r.ok) throw Object.assign(Error(d.error || d.errors?.[0] || "This request could not be completed."),{unmappedHeaders:d.unmappedHeaders});
   return d;
 }
 
@@ -274,6 +274,52 @@ function Notice({ children }: { children: React.ReactNode }) {
 
 // In-memory view state survives opening a profile; nothing is stored across accounts.
 const peopleView = {query:'',source:'all',status:'all',sort:'az',page:1,filters:false,scope:'all'};
+function Intake({mode, close, refresh}: {mode:"add"|"csv";close:()=>void;refresh:()=>Promise<void>}) {
+  const [csv,setCsv]=useState(""), [name,setName]=useState(""), [phone,setPhone]=useState(""), [email,setEmail]=useState("");
+  const [source,setSource]=useState(mode==="add"?"Manual":"CSV Import"), [tags,setTags]=useState("");
+  const [plan,setPlan]=useState<Row|null>(null), [error,setError]=useState(""), [busy,setBusy]=useState(false);
+  const quote=(value:string)=>'"'+value.replaceAll('"','""')+'"';
+  const input=mode==="csv"?csv:"Name,Phone,Email\n"+[name,phone,email].map(quote).join(",");
+  const [defaultIntent,setDefaultIntent]=useState("buyer");
+  const [headerOverrides,setHeaderOverrides]=useState<Record<string,string>>({});
+  const [unmapped,setUnmapped]=useState<string[]>([]);
+  const changeCsv=(value:string)=>{setCsv(value);setHeaderOverrides({});setUnmapped([]);setPlan(null)};
+  const payload={csv:input,source,headerOverrides,defaultIntent,tags:tags.split(",").map(t=>t.trim()).filter(Boolean)};
+  const fingerprint=JSON.stringify(payload);
+  const reviewed=plan?.fingerprint===fingerprint;
+  async function submit(){
+    setError("");setBusy(true);
+    try{
+      const result=await api("/api/leads/import-csv","POST",{...payload,apply:reviewed,reviewId:reviewed?plan?.reviewId:undefined});
+      if(reviewed){await refresh();if(result.errors?.length){setError(result.errors.join(" · "));setPlan(null)}else close()}else {setPlan({...result,fingerprint});setUnmapped(previous=>Array.from(new Set([...previous,...(result.unmappedHeaders || [])])))}
+    }catch(e:any){setError(e.message);setPlan(null);if(e.unmappedHeaders)setUnmapped(e.unmappedHeaders)}finally{setBusy(false)}
+  }
+  return <Dialog isOpen purpose="form" width="38rem" onOpenChange={open=>{if(!open&&!busy)close()}}>
+    <DialogHeader title={mode==="csv"?"Import people":"Add lead"}/>
+    <VStack gap={3} padding={4}><fieldset disabled={busy} style={{border:0,margin:0,padding:0}}><VStack gap={3}>
+      {mode==="csv"?<><label>CSV file <input type="file" accept=".csv,text/csv" onChange={async e=>{
+        const file=e.target.files?.[0];if(!file)return;setCsv("");setPlan(null);setError("");
+        if(file.size>7_000_000){setError("Choose a CSV smaller than 7 MB.");return}
+        setBusy(true);try{changeCsv(await file.text())}catch{setError("Could not read this file.")}finally{setBusy(false)}
+      }}/></label><TextArea label="CSV including column headers" value={csv} onChange={changeCsv}/></>:
+      <><TextInput label="Name" value={name} onChange={setName}/><TextInput label="Phone" value={phone} onChange={setPhone}/><TextInput label="Email" value={email} onChange={setEmail}/></>}
+      {unmapped.map(column=><Selector key={column} label={"Map "+column} value={headerOverrides[column]===column?"ignore":headerOverrides[column] || "ignore"}
+        options={["ignore","Name","First name","Last name","Phone","Phone 2","Email","Address","City","Source","Tags","Notes","Intent"].map(value=>({value,label:value==="ignore"?"Leave unmapped":value}))}
+        onChange={value=>setHeaderOverrides(previous=>({...previous,[column]:value==="ignore"?column:value}))}/>)}
+      <Selector label="Lead type when missing" value={defaultIntent} onChange={setDefaultIntent} options={[{value:"buyer",label:"Buyer"},{value:"seller",label:"Seller"}]}/>
+      <TextInput label="Default source" value={source} onChange={setSource}/>
+      <TextInput label="Tags for new leads" description="Separate tags with commas. Use Expired for the expired calling list." value={tags} onChange={setTags}/>
+    </VStack></fieldset>
+    {reviewed && plan && <VStack gap={1}><Text weight="semibold">{plan.create} new · {plan.enrich} to update · {plan.skip} skipped · {plan.ambiguous} ambiguous</Text>
+    {plan.errors?.length>0 && <Notice>{plan.errors.join(" · ")}</Notice>}
+    {plan.unmappedHeaders?.length>0 && <Text>Unmapped columns: {plan.unmappedHeaders.join(", ")}. Review the column mapping before importing.</Text>}
+    {plan.sample?.map((r:Row)=><Text key={r.line} type="supporting">Row {r.line} · {r.name || "Unnamed"} · {r.action}{r.reason?" · "+r.reason:""}</Text>)}</VStack>}
+    {error && <Notice>{error}</Notice>}
+    <HStack gap={2}><Button label="Cancel" isDisabled={busy} onClick={close}/><Button label={reviewed?"Apply reviewed changes":"Preview"} variant="primary" isLoading={busy}
+    isDisabled={busy || !(mode==="csv"?csv.trim():(phone.trim()||email.trim())) || (reviewed && (Boolean(plan?.errors?.length) || (!plan?.create && !plan?.enrich)))} onClick={submit}/></HStack>
+    </VStack></Dialog>
+}
+
 function People({ snapshot }: { snapshot: any }) {
   const [bucket, setBucket] = useState(snapshot.route.bucket || "all"),
     [query, setQuery] = useState(peopleView.query),
@@ -321,6 +367,8 @@ function People({ snapshot }: { snapshot: any }) {
   const today = centralNow().slice(0,10);
   const inScope = (r: Row) => {
     if (scope === "mine") return Boolean(snapshot.viewerId && r.assignedUserId === snapshot.viewerId);
+    if (scope === "hot") return r.crmStatus === "hot";
+    if (scope === "expired") return [r.source,...(r.tags || [])].some(value => /^(expired|expired listings?|mojo expired)$/i.test(String(value).trim()));
     if (scope === "new") return r.crmStatus === "new";
     if (scope === "due" || scope === "overdue") {
       const due = followUps.schedules?.get(r.id)?.task?.dueDate;
@@ -334,7 +382,7 @@ function People({ snapshot }: { snapshot: any }) {
         inBucket(r, bucket) && inScope(r) &&
         (source === "all" || r.source === source) &&
         (status === "all" || r.status === status) &&
-        [r.name, r.email, r.phone, r.address, r.source].some((v) =>
+        [r.name, r.email, r.phone, r.address, r.source, r.assignedUserName, ...(r.tags || [])].some((v) =>
           String(v || "")
             .toLowerCase()
             .includes(query.toLowerCase()),
@@ -369,6 +417,21 @@ function People({ snapshot }: { snapshot: any }) {
     }
   };
 
+  const [intake, setIntake] = useState<"add" | "csv" | null>(null);
+  const [selected,setSelected]=useState<string[]>([]);
+  const [tagTargets,setTagTargets]=useState<string[]>([]), [tagValue,setTagValue]=useState(""),[tagRemove,setTagRemove]=useState(false);
+  const [tagBusy,setTagBusy]=useState(false),[tagError,setTagError]=useState("");
+  function editTags(ids:string[],value=""){setTagTargets(ids);setTagValue(value);setTagRemove(false);setTagError("")}
+  async function saveTags(){
+    setTagBusy(true);const failed:string[]=[];
+    for(const id of tagTargets){
+      try{await api("/api/crm/lead/"+encodeURIComponent(id),"PATCH",{tagEdit:{value:tagValue.trim(),remove:tagRemove}})}
+      catch{failed.push(id)}
+    }
+    await refresh();setTagTargets(failed);setSelected(failed);setTagBusy(false);
+    if(failed.length)setTagError("Could not update "+failed.length+" selected contacts. Check the tag and retry.");
+  }
+  useEffect(()=>setSelected([]),[bucket,query,source,status,scope,page,sort]);
   const [calling, setCalling] = useState(false);
   const callInDialer = async () => {
     setCalling(true);
@@ -419,9 +482,9 @@ function People({ snapshot }: { snapshot: any }) {
   };
   const columns = [
     { key:"name", header:"Person", renderCell:(r: Row) => <VStack gap={1}>
-      <HStack><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
+      <HStack vAlign="center"><input type="checkbox" aria-label={"Select "+r.name} checked={selected.includes(r.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,r.id]:ids.filter(id=>id!==r.id))}/><Button size="sm" variant="ghost" label={r.name || "Unnamed contact"} onClick={() => bridge.openLead(r.id)} /></HStack>
       <Text type="supporting">{[r.crmIntent && label(r.crmIntent),displaySource(r.source)].filter(Boolean).join(" · ") || "Source not recorded"}</Text>
-      <Text type="supporting" color="secondary">{r.assignedUserName || "Unassigned"}</Text></VStack> },
+      <Text type="supporting" color="secondary">{r.assignedUserName || "Unassigned"}</Text>{r.tags?.length>0 && <HStack gap={1} wrap="wrap">{r.tags.slice(0,3).map((tag:string)=><button className="people-tag" data-tone={/expired/i.test(tag)?"amber":/hot|priority/i.test(tag)?"red":"blue"} key={tag} onClick={()=>editTags([r.id],tag)}>{tag}</button>)}</HStack>}</VStack> },
     { key:"stage", header:"Stage", renderCell:(r: Row) => <VStack gap={1}>
       <HStack><Selector label={"Stage for " + r.name} isLabelHidden variant="ghost"
         isDisabled={Boolean(changingStage)} value={r.crmStage || r.stage || ""}
@@ -454,6 +517,7 @@ function People({ snapshot }: { snapshot: any }) {
           {label:"Call", isDisabled:disabled, onClick:() => bridge.action("call",r.id)},
           {label:"Text", isDisabled:disabled, onClick:() => bridge.action("text",r.id)},
           {label:"Messages", onClick:() => bridge.action("messages",r.id)},
+          {label:"Edit tags",onClick:()=>editTags([r.id])},
         ]} />
       </HStack>;
     } },
@@ -518,18 +582,20 @@ function People({ snapshot }: { snapshot: any }) {
                   onClick={callInDialer}
                 />
                 <Button
-                  label="Import people"
+                  label="Add lead" onClick={() => setIntake("add")} />
+                <Button label="Import people"
                   variant="primary"
-                  onClick={() => bridge.action("import", snapshot.leads[0]?.id)}
+                  onClick={() => setIntake("csv")}
                 />
               </HStack>
             </HStack>
+            {selected.length>0 && <Button label={"Edit tags · "+selected.length+" selected"} onClick={()=>editTags(selected)}/>}
             <TabList value={scope} onChange={setScope}>
               <Tab value="all" label="All" />
               {snapshot.viewerId && <Tab value="mine" label="My leads" />}
               <Tab value="due" label="Due today" />
               <Tab value="overdue" label="Overdue" />
-              <Tab value="new" label="New" />
+              <Tab value="new" label="New" /><Tab value="expired" label="Expired" /><Tab value="hot" label="Hot" />
             </TabList>
             {filters ? (
               <HStack gap={4} wrap="wrap">
@@ -635,6 +701,12 @@ function People({ snapshot }: { snapshot: any }) {
         </LayoutContent>
       }
     />
+    {tagTargets.length>0 && <Dialog isOpen purpose="form" width="26rem" onOpenChange={open=>{if(!open&&!tagBusy)setTagTargets([])}}>
+    <DialogHeader title={"Edit tags · "+tagTargets.length+" selected"}/><VStack gap={3} padding={4}>
+    <Selector label="Action" value={tagRemove?"remove":"add"} onChange={v=>setTagRemove(v==="remove")} options={[{value:"add",label:"Add tag"},{value:"remove",label:"Remove tag"}]}/>
+    <TextInput label="Tag" value={tagValue} onChange={setTagValue}/>{tagError && <Notice>{tagError}</Notice>}
+    <HStack gap={2}><Button label="Cancel" isDisabled={tagBusy} onClick={()=>setTagTargets([])}/><Button label="Save tags" variant="primary" isDisabled={tagBusy||!tagValue.trim()} onClick={saveTags}/></HStack></VStack></Dialog>}
+    {intake && <Intake mode={intake} close={() => setIntake(null)} refresh={refresh} />}
     {editing && <Dialog isOpen onOpenChange={open => { if (!open && !saving) setEditing(null); }} purpose="form" width="28rem">
       <DialogHeader title={"Edit status · " + editing.name} />
       <VStack gap={4} padding={4}>

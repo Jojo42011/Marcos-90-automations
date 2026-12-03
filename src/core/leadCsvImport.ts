@@ -108,6 +108,8 @@ export interface LeadImportOptions {
   /** Source stamped on rows that don't carry their own (e.g. "Mojo"). */
   defaultSource?: string;
   /** Extra tags added to every imported lead (e.g. ["mojo-import"]). */
+  defaultIntent?: CrmIntent;
+  headerOverrides?: Record<string,string>;
   tags?: string[];
 }
 
@@ -124,7 +126,11 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
     plan.errors.push("No data rows found — the file has a header or nothing at all.");
     return plan;
   }
-  const { ix, unmapped } = indexHeaders(rows[0]);
+  const protectedColumns = rows[0].filter(header => /\b(dnc|consent|unsubscribe[d]?|suppression|opt[ -]?out|do not (call|contact|text))\b/i.test(header.replace(/[_-]/g," ")));
+  if (protectedColumns.length) {
+    plan.errors.push("Contact-policy mapping requires review before import: "+protectedColumns.join(", "));
+  }  const headers = rows[0].map(h => opts.headerOverrides && Object.hasOwn(opts.headerOverrides,h.trim()) ? opts.headerOverrides[h.trim()] : h);
+  const { ix, unmapped } = indexHeaders(headers);
   plan.unmappedHeaders = unmapped;
   if (ix.name == null && ix.firstName == null && ix.phone == null && ix.email == null) {
     plan.errors.push(
@@ -163,23 +169,24 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
       push({ line: i + 1, action: "skip", reason: "no name, phone, or email", name: "", phone: null, email: null });
       continue;
     }
-    const fileKey = pk || ek || `name:${name.toLowerCase()}`;
-    if (seenInFile.has(fileKey)) {
+    const keys = [pk && "phone:"+pk, ek && "email:"+ek].filter(Boolean);
+    if (!keys.length) keys.push("name:"+name.toLowerCase());
+    if (keys.some(key => seenInFile.has(key))) {
       plan.skip++;
       push({ line: i + 1, action: "skip", reason: "duplicate row in this file", name, phone, email });
       continue;
     }
-    seenInFile.add(fileKey);
+    for (const key of keys) seenInFile.add(key);
 
     const phoneMatches = pk ? byPhone.get(pk) || [] : [];
-    const emailMatches = !phoneMatches.length && ek ? byEmail.get(ek) || [] : [];
-    const matches = phoneMatches.length ? phoneMatches : emailMatches;
+    const emailMatches = ek ? byEmail.get(ek) || [] : [];
+    const matches = [...new Set([...phoneMatches, ...emailMatches])];
 
     if (matches.length > 1) {
       plan.ambiguous++;
       push({
         line: i + 1, action: "ambiguous", name, phone, email,
-        reason: `${matches.length} existing leads share this ${phoneMatches.length ? "phone" : "email"} (${matches.map((l) => l.id).join(", ")}) — left alone`,
+        reason: `${matches.length} existing leads match these contact details (${matches.map((l) => l.id).join(", ")}) — left alone`,
       });
       continue;
     }
@@ -233,7 +240,7 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
       crmStatus: "new" as CrmStatusValue,
       crmStage: "new",
       crmPriority: "normal",
-      crmIntent: intentOf(get(r, "intent")),
+      crmIntent: intentOf(get(r, "intent") || opts.defaultIntent || ""),
       crmCallQueue: "none",
       crmNotes: notes || null,
       tags: tags.length ? tags : undefined,

@@ -3510,7 +3510,12 @@ app.patch("/api/crm/lead/:id", express.json(), async (req, res) => {
       : typeof body.mlsListingKey === "string"
         ? body.mlsListingKey.trim() || null
         : undefined;
-  const tags = body.tags !== undefined ? normalizeCrmTags(body.tags) : undefined;
+  const tagEdit = body.tagEdit as { value:string; remove:boolean } | undefined;
+  if (tagEdit !== undefined && (!tagEdit || typeof tagEdit.value !== "string" ||
+      !tagEdit.value.trim() || tagEdit.value.length > 80 || typeof tagEdit.remove !== "boolean" ||
+      (tagEdit.remove && /dnc|do[\s_-]*not[\s_-]*(call|contact)|opt[\s_-]*out|unsubscrib|suppress/i.test(tagEdit.value)))) {
+    res.status(400).json({error:"Choose a valid tag. Contact restrictions cannot be removed here."}); return;
+  }  const tags = body.tags !== undefined ? normalizeCrmTags(body.tags) : undefined;
   const assignedUserId =
     body.assignedUserId === null
       ? null
@@ -3624,6 +3629,7 @@ app.patch("/api/crm/lead/:id", express.json(), async (req, res) => {
       brivityId,
       mlsListingKey,
       criteria: criteria as any,
+      tagEdit: tagEdit ? {value:tagEdit.value.trim(),remove:tagEdit.remove} : undefined,
       tags,
       address,
       birthday,
@@ -3720,16 +3726,22 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
   try {
     const { planLeadImport, applyLeadImport } = await import("./core/leadCsvImport.js");
     const plan = await planLeadImport(csv, {
+      defaultIntent: body.defaultIntent === "seller" ? "seller" : undefined,
+      headerOverrides: body.headerOverrides && typeof body.headerOverrides === "object" ? Object.fromEntries(Object.entries(body.headerOverrides).filter((entry): entry is [string,string]=>typeof entry[1]==="string")) : undefined,
       defaultSource: typeof body.source === "string" && body.source.trim() ? body.source.trim() : undefined,
       tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
     });
-    if (plan.errors.length && !plan.rows.length) {
+    const { createHash } = await import("node:crypto");
+    const reviewId = createHash("sha256").update(JSON.stringify([csv, plan.defaultSource, plan.rows, body.tags, body.headerOverrides, body.defaultIntent])).digest("hex");
+    if (body.apply === true && body.reviewId !== undefined && body.reviewId !== reviewId) {
+      res.status(409).json({error:"Contacts changed since preview. Review the updated matches before applying."}); return;
+    }    if (plan.errors.length && !plan.rows.length) {
       res.status(422).json({ ok: false, dryRun: true, ...plan, _writes: undefined });
       return;
     }
     if (body.apply !== true) {
       res.json({
-        ok: true, dryRun: true,
+        reviewId, ok: true, dryRun: true,
         rowsSeen: plan.rowsSeen, create: plan.create, enrich: plan.enrich,
         skip: plan.skip, ambiguous: plan.ambiguous,
         defaultSource: plan.defaultSource,
@@ -3739,6 +3751,7 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
       });
       return;
     }
+    if (plan.errors.length) { res.status(422).json({error:plan.errors.join(" · ")}); return; }
     const result = await applyLeadImport(plan);
     res.json({ ok: true, dryRun: false, ...result });
   } catch (err) {

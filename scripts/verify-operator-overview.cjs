@@ -19,6 +19,18 @@ const srv=spawn(process.execPath,['dist/src/server.js'],{cwd,env,stdio:['ignore'
 const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});assert.ok(r.ok,p+' '+r.status);return r.json()};
 (async()=>{let browser;try{
  for(let i=0;i<120;i++){try{if((await fetch(B+'/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,250))}
+ const importPath='/api/leads/import-csv';
+ const conflict=await api(importPath,'POST',{csv:'Name,Phone,Email\nConflicting Example,2025550100,contact1@example.test'});
+ assert.equal(conflict.ambiguous,1);
+ const restricted={csv:'Name,Phone,Do Not Call\nFinley Example,2025550179,Yes'};
+ const held=await api(importPath,'POST',restricted);assert.match(held.errors[0],/Contact-policy/);
+ const heldApply=await fetch(B+importPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...restricted,apply:true})});
+ assert.equal(heldApply.status,422);
+ const custom={csv:'Owner Label,Callback,Log\nFinley Example,2025550179,Requested property details',headerOverrides:{'Owner Label':'Name',Callback:'Phone',Log:'Notes'},defaultIntent:'seller',source:'Mojo',tags:['Expired']};
+ const mapped=await api(importPath,'POST',custom);
+ assert.equal(mapped.create,1);assert.equal(mapped.sample[0].name,'Finley Example');assert.deepEqual(mapped.unmappedHeaders,[]);
+ const stale=await fetch(B+importPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...custom,apply:true,reviewId:'stale'})});
+ assert.equal(stale.status,409);
  browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM||undefined,headless:true});
  for(const width of [1280,480]){
  const page=await browser.newPage({viewport:{width,height:900}});
@@ -71,6 +83,34 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
  await f.getByText('No follow-up scheduled',{exact:true}).first().waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-people-'+width+'.png')});
+ await f.getByRole('checkbox',{name:'Select Alex Rivera',exact:true}).check();
+ await f.getByRole('checkbox',{name:'Select Blair Morgan',exact:true}).check();
+ await f.getByRole('button',{name:'Edit tags · 2 selected'}).click();
+ const tagForm=f.getByRole('dialog');
+ await tagForm.getByLabel('Tag',{exact:true}).fill('Morning list');
+ await tagForm.getByRole('button',{name:'Save tags'}).click();
+ await tagForm.waitFor({state:'hidden'});
+ assert.equal(await f.getByRole('button',{name:'Morning list',exact:true}).count(),2);
+ await f.getByRole('button',{name:'Add lead',exact:true}).click();
+ const addForm=f.getByRole('dialog');await addForm.getByLabel('Name',{exact:true}).fill('Alex Rivera');
+ await addForm.getByLabel('Phone',{exact:true}).fill('2025550100');
+ await addForm.getByRole('button',{name:'Preview',exact:true}).click();
+ await addForm.getByText(/0 new · 0 to update · 1 skipped/).waitFor();
+ await addForm.getByRole('button',{name:'Cancel'}).click();
+ await f.getByRole('button',{name:'Import people',exact:true}).click();
+ const dialog=f.getByRole('dialog');
+ await dialog.getByLabel('CSV including column headers').fill('Name,Phone,Tags,Source\nAvery Example,2025550142,Expired,Mojo\nAvery Duplicate,2025550142,Expired,Mojo'.replaceAll('0142',width===1280?'0142':'0143'));
+ await dialog.getByRole('button',{name:'Preview',exact:true}).click();
+ await dialog.getByText(/1 new · 0 to update · 1 skipped/).waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'expired-preview-'+width+'.png')});
+ if(width===1280){
+   await dialog.getByRole('button',{name:'Apply reviewed changes'}).click();
+   await dialog.waitFor({state:'hidden'});
+   await f.getByRole('navigation',{name:'Tabs'}).getByRole('button',{name:'Expired',exact:true}).click();
+   await f.getByRole('button',{name:'Avery Example',exact:true}).waitFor();
+   if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'expired-list-1280.png')});
+   await f.getByRole('button',{name:'All',exact:true}).click();
+ }else await dialog.getByRole('button',{name:'Cancel'}).click();
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).click();
  await f.getByText('Reviewed the short list of homes.',{exact:true}).waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-contact-'+width+'.png')});
