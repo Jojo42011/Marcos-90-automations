@@ -2363,6 +2363,36 @@ app.get("/api/brivity/people", async (req, res) => {
  * step that has to avoid db.createLead()'s outbound SMS/email hooks — see the
  * header of core/brivityImport.ts.
  */
+// Office exports are provisioned privately outside the public tree. Requests cannot choose a file or account.
+app.post("/api/brivity/workbook/:mode", express.json({limit:"2kb"}), async (req,res)=>{
+  const user=sessionUserSync(req);
+  const owner=tenantOwner();
+  const mode=req.params.mode;
+  if (!owner || owner!==process.env.BRIVITY_WORKBOOK_OWNER_ID || user?.id!==owner || user.role!=="admin") {
+    res.sendStatus(403); return;
+  }
+  if (mode!=="plan" && mode!=="archive" && mode!=="apply") {res.sendStatus(404);return;}
+  try {
+    const {readFile}=await import("node:fs/promises");
+    const {planWorkbook,archiveReviewedWorkbook,workbookLeadRows}=await import("./core/brivityWorkbook.js");
+    const source=await readFile(dataPath("brivity-migration","source.xlsx"));
+    const csv=await readFile(dataPath("brivity-migration","ownership.csv"),"utf8");
+    const {workbookStoreVersion,commitQuietWorkbookBatch}=await import("./core/db.js");
+    const version=workbookStoreVersion();
+    const leads=await listAllLeads();
+    const plan=await planWorkbook(source,csv,owner,leads);
+    const rows=workbookLeadRows(plan,leads);
+    if(plan.sourceHash!==process.env.BRIVITY_WORKBOOK_SOURCE_HASH){res.status(409).json({error:"Source fingerprint requires verification."});return;}
+    if(mode==="plan"){res.json({reviewId:plan.reviewId,version,counts:plan.counts,pending:rows.length});return;}
+    if(req.body?.reviewId!==plan.reviewId){res.status(409).json({error:"Run the account preview again."});return;}
+    if(mode==="apply" && (req.body?.version!==version || workbookStoreVersion()!==version)){res.status(409).json({error:"Account changed. Preview again."});return;}
+    if(mode==="apply" && !rows.length){res.json({activeContactsChanged:0});return;}
+    const archived=archiveReviewedWorkbook(dataPath("brivity-migration","review.sqlite"),plan,plan.reviewId);
+    const receipt=mode==="apply" ? commitQuietWorkbookBatch(owner,version,rows) : null;
+    res.json({archived,counts:plan.counts,receipt,activeContactsChanged:receipt?.count || 0});
+  } catch {res.status(409).json({error:"Source, account reconciliation or backup verification failed."});}
+});
+
 app.post("/api/brivity/import/plan", express.json({ limit: "16kb" }), async (req, res) => {
   if (!dashboardTokenOk(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;

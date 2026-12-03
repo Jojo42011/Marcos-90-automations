@@ -160,6 +160,8 @@ export interface SendViaSmtpOptions {
 export async function sendViaSmtp(
   opts: SendViaSmtpOptions,
 ): Promise<{ messageId: string; from: string; accepted: string[]; response: string }> {
+  const { assertWorkbookEmailAllowed } = await import("../../core/db.js");
+  assertWorkbookEmailAllowed([opts.to, ...(opts.cc || []), ...(opts.bcc || [])]);
   const cfg = getSmtpConfig();
   if (!cfg) throw new Error("SMTP is not configured — set GMAIL_SMTP_USER and GMAIL_SMTP_APP_PASSWORD");
 
