@@ -3,11 +3,13 @@ const {chromium}=require('playwright');
 const cwd=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'crm-review-')),B='http://127.0.0.1:3947',day=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10),at=n=>day(n)+'T14:00:00Z';
 const leadsById={},conversationsByLeadId={};
 ['Alex Rivera','Blair Morgan','Casey Reed','Drew Taylor','Ellis Chen','Frankie Lane'].forEach((name,i)=>{
- const id='fiction-'+i;leadsById[id]={id,name,platform:(i===0||i===2)?'instagram':i===4?'tiktok':'crm',userId:id,source:['Referral','Open house','Website'][i%3],email:'contact'+i+'@example.test',phone:'202555010'+(i===2?3:i),state:'new',crmStage:i===0?'new_lead':i===1?'appointment_set':'new_lead',crmStatus:i===0?'hot':'new',crmIntent:i%2?'seller':'buyer',tags:i===2?['do-not-call']:[],assignedUserId:i===0?'review-agent':null,assignedUserName:i===1?null:'Jordan Lee',createdAt:at(-15),updatedAt:at(-1),activity:i<2?[{type:'call',timestamp:at(-3),author:'Jordan Lee',description:i?'Discussed timing for a listing consultation.':'Reviewed the short list of homes.',meta:{Outcome:'talked'}},{type:'note',timestamp:at(-1),description:'Prepared materials for the next meeting.',author:'Jordan Lee'}]:[]};
+ const id='fiction-'+i;leadsById[id]={id,name,platform:(i===0||i===2)?'instagram':i===4?'tiktok':'crm',userId:id,source:['Referral','Open house','Website'][i%3],email:'contact'+i+'@example.test',phone:'202555010'+(i===2?3:i),state:'new',crmStage:i===0?'new_lead':i===1?'appointment_set':'new_lead',crmStatus:i===0?'hot':'new',crmIntent:i%2?'seller':'buyer',tags:[['Referral'],['Expired'],['do-not-call'],['Seller'],['Priority'],['Website']][i],assignedUserId:i===0?'review-agent':null,assignedUserName:i===1?null:'Jordan Lee',createdAt:at(-15),updatedAt:at(-1),activity:i<2?[{type:'call',timestamp:at(-3),author:'Jordan Lee',description:i?'Discussed timing for a listing consultation.':'Reviewed the short list of homes.',meta:{Outcome:'talked'}},{type:'note',timestamp:at(-1),description:'Prepared materials for the next meeting.',author:'Jordan Lee'}]:[]};
  if(i===0)Object.assign(leadsById[id],{criteria:{priceCap:485000,beds:3,baths:2,area:'San Antonio',timeline:'3–6 months'},preApprovalStatus:'approved',propertyViewsCount:5});
  if(i===1)Object.assign(leadsById[id],{listingStatus:'off_market',stageChanges:[{from:'new_lead',to:'appointment_set',at:at(-4),actor:'Jordan Lee'}],deal:{name:'Cedar Lane sale',address:'218 Example Lane',value:520000,stage:'prospect',closeDate:day(67),notes:'Plans to move closer to family.'}});
  conversationsByLeadId[id]={messages:i===2?[{role:'user',text:'IG second contact fixture',at:at(-2)}]:i===0?[{role:'assistant',text:'IG outbound fixture',at:at(-4)},{role:'user',text:'IG inbound fixture',at:at(-2)}]:i===4?[{role:'user',text:'TikTok inbound fixture',at:at(-4)},{role:'assistant',text:'TikTok outbound fixture',at:at(-2)}]:[]}
 });
+delete leadsById["fiction-0"].email;
+leadsById["fiction-4"].assignedUserId="other-agent";
 fs.writeFileSync(path.join(tmp,'db.json'),JSON.stringify({idCounter:50,leadsById,leadKeyToId:{},conversationsByLeadId,commandTasks:[]}));
 const env={SystemRoot:process.env.SystemRoot,PATH:process.env.PATH,TEMP:os.tmpdir(),TMP:os.tmpdir(),PORT:'3947',DATA_DIR:tmp,DB_JSON_PATH:path.join(tmp,'db.json'),TASKS_JSON_PATH:path.join(tmp,'tasks.json'),AUTH_DB_PATH:path.join(tmp,'auth.db'),SITE_LOGIN_ENABLED:'0'};
 env.TENANT_DATA_ROOT=tmp;env.QUO_DB_PATH=path.join(tmp,'quo.db');env.SMS_DB_PATH=path.join(tmp,'sms.db');process.env.QUO_DB_PATH=env.QUO_DB_PATH;process.env.SMS_DB_PATH=env.SMS_DB_PATH;
@@ -15,14 +17,67 @@ const quo=require('../dist/src/core/quoStore.js'), sms=require('../dist/src/core
 for(const [i,direction] of ['incoming','outgoing'].entries())quo.upsertQuoMessage({id:'q'+i,conversationId:'q-thread',phoneNumberId:'fiction-line',peerKey:'2025550100',peer:'+12025550100',direction,text:'Quo '+direction+' fixture',status:'delivered',createdAt:at(-1+i),userId:null});
 for(const [id,peerKey,direction,status,n] of [['duplicate','2025550103','incoming','received',0],['failed','2025550101','outgoing','failed',0],['queued','2025550101','outgoing','queued',1]])quo.upsertQuoMessage({id,conversationId:'q-'+id,phoneNumberId:'fiction-line',peerKey,peer:'+1'+peerKey,direction,text:'SMS attribution guard',status,createdAt:at(n),userId:null});
 for(const [i,direction] of ['inbound','outbound'].entries())sms.logSmsMessage({leadId:'fiction-5',direction,messageBody:'SMS '+direction+' fixture',sentAt:at(-4+i),threadType:'fixture'});
+const fixtureUser={id:"review-agent",name:"Jordan Lee",email:"jordan@example.test",role:"agent",active:true,assignedLeadIds:["fiction-1"]};
+fs.writeFileSync(path.join(tmp,"users.json"),JSON.stringify([fixtureUser]));
+process.env.AUTH_DB_PATH=env.AUTH_DB_PATH;
+let session;
+const fixtureHeaders={"Content-Type":"application/json"};
 const srv=spawn(process.execPath,['dist/src/server.js'],{cwd,env,stdio:['ignore','pipe','pipe']});let log='';srv.stdout.on('data',d=>log=(log+d).slice(-2500));srv.stderr.on('data',d=>log=(log+d).slice(-2500));
-const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});assert.ok(r.ok,p+' '+r.status);return r.json()};
+const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:fixtureHeaders,body:body?JSON.stringify(body):undefined});assert.ok(r.ok,p+' '+r.status);return r.json()};
 (async()=>{let browser;try{
  for(let i=0;i<120;i++){try{if((await fetch(B+'/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,250))}
+ session=require("../dist/src/core/authStore.js").createSession(fixtureUser.id,{headers:{}});
+ fixtureHeaders.Cookie="mp_sid="+session;
+ const importPath='/api/leads/import-csv';
+ const conflict=await api(importPath,'POST',{csv:'Name,Phone,Email\nConflicting Example,2025550100,contact1@example.test'});
+ assert.equal(conflict.ambiguous,1);
+ const withheld=await api(importPath,"POST",{csv:"Name,Email\nFictional Match,contact4@example.test"});
+ assert.equal(withheld.skip,1);
+ assert.equal(withheld.sample[0].matchedLeadId,undefined);
+ assert.match(withheld.sample[0].reason,/ownership review/);
+ const heldInput={csv:"Name,Email\nFictional Match,contact4@example.test",apply:true,reviewId:withheld.reviewId};
+ const skipped=await api(importPath,"POST",heldInput);
+ assert.equal(skipped.enriched,0);
+ const ownedInput={csv:"Name,Phone,Email\nAlex Rivera,2025550100,owned@example.test"};
+ const owned=await api(importPath,"POST",ownedInput);
+ assert.equal(owned.enrich,1);
+ assert.equal((await api(importPath,"POST",{...ownedInput,apply:true,reviewId:owned.reviewId})).enriched,1);
+ const unassigned=await api(importPath,"POST",{csv:"Name,Email\nUnassigned Match,contact5@example.test"});
+ assert.equal(unassigned.skip,1);
+ assert.equal(unassigned.sample[0].matchedLeadId,undefined);
+ const denied=await fetch(B+"/api/crm/lead/fiction-4/pipeline",{method:"PATCH",headers:fixtureHeaders,body:JSON.stringify({side:"buyer",stage:"closed"})});
+ assert.equal(denied.status,404);
+ const restricted={csv:'Name,Phone,Do Not Call\nFinley Example,2025550179,Yes'};
+ const held=await api(importPath,'POST',restricted);assert.match(held.errors[0],/Contact-policy/);
+ const heldApply=await fetch(B+importPath,{method:'POST',headers:fixtureHeaders,body:JSON.stringify({...restricted,apply:true})});
+ assert.equal(heldApply.status,422);
+ const custom={csv:'Owner Label,Callback,Log\nFinley Example,2025550179,Requested property details',headerOverrides:{'Owner Label':'Name',Callback:'Phone',Log:'Notes'},defaultIntent:'seller',source:'Mojo',tags:['Expired']};
+ const mapped=await api(importPath,'POST',custom);
+ assert.equal(mapped.create,1);assert.equal(mapped.sample[0].name,'Finley Example');assert.deepEqual(mapped.unmappedHeaders,[]);
+ const stale=await fetch(B+importPath,{method:'POST',headers:fixtureHeaders,body:JSON.stringify({...custom,apply:true,reviewId:'stale'})});
+ assert.equal(stale.status,409);
+ for (const [lead,side,first,next] of [
+   ["fiction-0","buyer","nurture","appointment_set"],
+   ["fiction-1","seller","cma_requested","listing_appointment_set"]]) {
+   const pipeline = "/api/crm/lead/"+lead+"/pipeline";
+   await api(pipeline,"PATCH",{side,stage:first});
+   const records=(await api("/api/tracker/records")).records.filter(r=>r.leadId===lead);
+   assert.equal(records.length,1);
+   assert.equal(records[0][side+"Stage"],first);
+   await api("/api/tracker/records/"+records[0].id+"/stage","POST",{side,stage:next});
+   assert.equal((await api(pipeline))[side],next);
+   const wrong=await fetch(B+pipeline,{method:"PATCH",headers:fixtureHeaders,
+     body:JSON.stringify({side,stage:side==="buyer"?"listing_appointment_set":"actively_showing"})});
+   assert.equal(wrong.status,400);
+ }
+ const standalone=(await api("/api/tracker/records","POST",{name:"Standalone Example",sides:["buyer"]})).record;
+ const staged=await api("/api/tracker/records/"+standalone.id+"/stage","POST",{side:"buyer",stage:"contacted"});
+ assert.equal(staged.record.buyerStage,"contacted");
  browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM||undefined,headless:true});
  for(const width of [1280,480]){
- const page=await browser.newPage({viewport:{width,height:900}});
- await page.context().addCookies([{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
+ const context=await browser.newContext({viewport:{width,height:900}});
+ const page=await context.newPage();
+ await page.context().addCookies([{name:'mp_sid',value:session,url:B},{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
  await page.route('**/*',r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
  if(process.env.PREVIEW_THEME)await page.route('**/api/account/preferences',r=>r.fulfill({json:{preferences:{theme:process.env.PREVIEW_THEME,accent:'#a92028',density:'comfortable',fontSize:14,reducedMotion:true}}}));
  await page.route('**/api/auth/me',r=>r.fulfill({json:{user:{id:'review-agent',name:'Jordan Lee',role:'agent'}}}));
@@ -69,8 +124,72 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  await page.locator('#crm-pages').getByRole('button',{name:'People',exact:true}).click();
  const f=crm.frameLocator('iframe[title="People and contact profiles"]');
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).waitFor();
+ const buyerStage=f.getByRole("combobox",{name:/buyer stage for Alex Rivera/i});
+ await buyerStage.click();
+ const stageName=width===1280?"Showing":"Nurture";
+ await f.getByRole("option",{name:stageName,exact:true}).click();
+ await page.waitForFunction(async expected => (await (await fetch("/api/crm/lead/fiction-0/pipeline")).json()).buyer===expected,width===1280?"actively_showing":"nurture");
+ if(width===1280){
+   const board=await page.context().newPage();
+   await board.route("**/*",r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
+   await board.goto(B+"/tracker?side=buyer");
+   await board.locator('[data-stage="actively_showing"] article[aria-label="Open Alex Rivera"]').click();
+   await board.locator('[data-rail="buyer"] button[data-stage="under_contract"]').click();
+   await board.waitForFunction(async () => (await (await fetch("/api/crm/lead/fiction-0/pipeline")).json()).buyer==="under_contract");
+   await board.close();
+   await buyerStage.focus();
+   await buyerStage.filter({hasText:"Under Contract"}).waitFor();
+ }
  await f.getByText('No follow-up scheduled',{exact:true}).first().waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-people-'+width+'.png')});
+ await f.getByRole('button',{name:'Referral',exact:true}).first().click();
+ await f.getByLabel('Tag',{exact:true}).waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'inline-tag-'+width+'.png')});
+ await f.getByRole('button',{name:'Cancel',exact:true}).click();
+ await f.getByRole('checkbox',{name:'Select Alex Rivera',exact:true}).check();
+ await f.getByRole('checkbox',{name:'Select Blair Morgan',exact:true}).check();
+ await f.getByRole('button',{name:'Edit tags · 2 selected'}).click();
+ const tagForm=f.getByRole('dialog');
+ await tagForm.getByLabel('Tag',{exact:true}).fill('Morning list');
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'tag-edit-'+width+'.png')});
+ await tagForm.getByRole('button',{name:'Save tags'}).click();
+ await tagForm.waitFor({state:'hidden'});
+ assert.equal(await f.getByRole('button',{name:'Morning list',exact:true}).count(),2);
+ await f.getByRole('button',{name:'Add lead',exact:true}).click();
+ const addForm=f.getByRole('dialog');await addForm.getByLabel('Name',{exact:true}).fill('Alex Rivera');
+ await addForm.getByLabel('Phone',{exact:true}).fill('2025550100');
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'add-lead-'+width+'.png')});
+ await addForm.getByRole('button',{name:'Preview',exact:true}).click();
+ await addForm.getByText(/0 new · 0 to update · 1 skipped/).waitFor();
+ await addForm.getByRole('button',{name:'Cancel'}).click();
+ await f.getByRole('button',{name:'Import people',exact:true}).click();
+ const dialog=f.getByRole('dialog');
+ const csvFixture=('Name,Phone,Tags,Source,Intent\nAvery Example,2025550142,Expired,Mojo,buyer_seller\nAvery Duplicate,2025550142,Expired,Mojo,buyer_seller'.replaceAll('0142',width===1280?'0142':'0143'));
+ const csvDrop=await dialog.locator('.csv-drop').evaluateHandle((_,text)=>{const data=new DataTransfer();data.items.add(new File([text],'expired-fiction.csv',{type:'text/csv'}));return data},csvFixture);
+ await dialog.locator('.csv-drop').dispatchEvent('drop',{dataTransfer:csvDrop});
+ await dialog.getByText('expired-fiction.csv',{exact:true}).waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'csv-drop-'+width+'.png')});
+ await dialog.getByRole('button',{name:'Preview',exact:true}).click();
+ await dialog.getByText(/1 new · 0 to update · 1 skipped/).waitFor();
+ if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'expired-preview-'+width+'.png')});
+ if(width===1280){
+   await dialog.getByRole('button',{name:'Apply reviewed changes'}).click();
+   await dialog.waitFor({state:'hidden'});
+   await f.getByRole('navigation',{name:'Tabs'}).getByRole('button',{name:'Expired',exact:true}).click();
+   await f.getByRole('button',{name:'Avery Example',exact:true}).waitFor();
+   for(const [side,title] of [["Buyer","Showing"],["Seller","Active on MLS"]]){
+     const control=f.getByRole("combobox",{name:new RegExp(side+" stage for Avery Example","i")});
+     await control.click();
+     await f.getByRole("option",{name:title,exact:true}).click();
+     await control.filter({hasText:title}).waitFor();
+   }
+   const imported=(await api("/api/tracker/records")).records.filter(r=>r.name==="Avery Example");
+   assert.equal(imported.length,1);
+   assert.equal(imported[0].buyerStage,"actively_showing");
+   assert.equal(imported[0].sellerStage,"active_on_mls");
+   if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'expired-list-1280.png')});
+   await f.getByRole('button',{name:'All',exact:true}).click();
+ }else await dialog.getByRole('button',{name:'Cancel'}).click();
  await f.getByRole('button',{name:'Alex Rivera',exact:true}).click();
  await f.getByText('Reviewed the short list of homes.',{exact:true}).waitFor();
  if(process.env.OVERVIEW_ARTIFACTS)await page.screenshot({path:path.join(process.env.OVERVIEW_ARTIFACTS,'operator-contact-'+width+'.png')});

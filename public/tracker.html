@@ -1277,7 +1277,10 @@ function moveStage(id,stageKey){
     .catch(function(e){toast("Could not move: "+e.message);});
 }
 
+var pipelineUpdates = typeof BroadcastChannel === "function" ? new BroadcastChannel("crm-tracker-refresh") : null;
+if (pipelineUpdates) pipelineUpdates.onmessage = function(){ load(false,true); };
 function replaceRecord(rec){
+  if (pipelineUpdates) pipelineUpdates.postMessage("refresh");
   var i=RECORDS.findIndex(function(r){return r.id===rec.id;});
   if(i>=0)RECORDS[i]=rec; else RECORDS.push(rec);
 }

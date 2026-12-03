@@ -1496,6 +1496,7 @@ export async function updateLeadCrmFields(input: {
   propertyInquired?: string | null;
   brivityId?: string | null;
   criteria?: Partial<Criteria> | null;
+  tagEdit?: { value:string; remove:boolean };
   tags?: string[] | null;
   address?: string | null;
   birthday?: string | null;
@@ -1573,7 +1574,11 @@ export async function updateLeadCrmFields(input: {
     propertyInquired: input.propertyInquired !== undefined ? input.propertyInquired : lead.propertyInquired,
     brivityId: input.brivityId !== undefined ? input.brivityId : lead.brivityId,
     criteria,
-    tags: input.tags !== undefined ? normalizeCrmTags(input.tags) : normalizeCrmTags(lead.tags),
+    tags: input.tagEdit
+      ? normalizeCrmTags(input.tagEdit.remove
+        ? (lead.tags || []).filter(t => t.toLowerCase() !== input.tagEdit!.value.toLowerCase())
+        : [...(lead.tags || []), input.tagEdit.value])
+      : input.tags !== undefined ? normalizeCrmTags(input.tags) : normalizeCrmTags(lead.tags),
     address:
       input.address !== undefined
         ? input.address === null || !String(input.address).trim()

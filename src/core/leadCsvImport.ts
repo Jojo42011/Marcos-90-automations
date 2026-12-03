@@ -70,6 +70,7 @@ function emailKey(raw: string): string {
 }
 
 function intentOf(raw: string): CrmIntent {
+  if (/^both$/i.test(raw) || (/buy/i.test(raw) && /sell/i.test(raw))) return "buyer_seller";
   return /sell/i.test(raw) ? "seller" : "buyer";
 }
 
@@ -108,6 +109,9 @@ export interface LeadImportOptions {
   /** Source stamped on rows that don't carry their own (e.g. "Mojo"). */
   defaultSource?: string;
   /** Extra tags added to every imported lead (e.g. ["mojo-import"]). */
+  canEditMatch?: (lead: Lead) => boolean;
+  defaultIntent?: CrmIntent;
+  headerOverrides?: Record<string,string>;
   tags?: string[];
 }
 
@@ -124,7 +128,11 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
     plan.errors.push("No data rows found — the file has a header or nothing at all.");
     return plan;
   }
-  const { ix, unmapped } = indexHeaders(rows[0]);
+  const protectedColumns = rows[0].filter(header => /\b(dnc|consent|unsubscribe[d]?|suppression|opt[ -]?out|do not (call|contact|text))\b/i.test(header.replace(/[_-]/g," ")));
+  if (protectedColumns.length) {
+    plan.errors.push("Contact-policy mapping requires review before import: "+protectedColumns.join(", "));
+  }  const headers = rows[0].map(h => opts.headerOverrides && Object.hasOwn(opts.headerOverrides,h.trim()) ? opts.headerOverrides[h.trim()] : h);
+  const { ix, unmapped } = indexHeaders(headers);
   plan.unmappedHeaders = unmapped;
   if (ix.name == null && ix.firstName == null && ix.phone == null && ix.email == null) {
     plan.errors.push(
@@ -163,23 +171,24 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
       push({ line: i + 1, action: "skip", reason: "no name, phone, or email", name: "", phone: null, email: null });
       continue;
     }
-    const fileKey = pk || ek || `name:${name.toLowerCase()}`;
-    if (seenInFile.has(fileKey)) {
+    const keys = [pk && "phone:"+pk, ek && "email:"+ek].filter(Boolean);
+    if (!keys.length) keys.push("name:"+name.toLowerCase());
+    if (keys.some(key => seenInFile.has(key))) {
       plan.skip++;
       push({ line: i + 1, action: "skip", reason: "duplicate row in this file", name, phone, email });
       continue;
     }
-    seenInFile.add(fileKey);
+    for (const key of keys) seenInFile.add(key);
 
     const phoneMatches = pk ? byPhone.get(pk) || [] : [];
-    const emailMatches = !phoneMatches.length && ek ? byEmail.get(ek) || [] : [];
-    const matches = phoneMatches.length ? phoneMatches : emailMatches;
+    const emailMatches = ek ? byEmail.get(ek) || [] : [];
+    const matches = [...new Set([...phoneMatches, ...emailMatches])];
 
     if (matches.length > 1) {
       plan.ambiguous++;
       push({
         line: i + 1, action: "ambiguous", name, phone, email,
-        reason: `${matches.length} existing leads share this ${phoneMatches.length ? "phone" : "email"} (${matches.map((l) => l.id).join(", ")}) — left alone`,
+        reason: "Multiple contacts matched. Review this row separately.",
       });
       continue;
     }
@@ -194,6 +203,11 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
 
     if (matches.length === 1) {
       const lead = matches[0];
+      if (!opts.canEditMatch?.(lead)) {
+        plan.skip++;
+        push({ line: i + 1, action: "skip", name, phone, email, reason: "Existing match requires ownership review." });
+        continue;
+      }
       /* Fill only what is EMPTY. The DM funnel's captured name, a typed note,
          a linked listing — none of that is this file's to overwrite. */
       const fills: Array<{ field: string; to: string }> = [];
@@ -233,7 +247,7 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
       crmStatus: "new" as CrmStatusValue,
       crmStage: "new",
       crmPriority: "normal",
-      crmIntent: intentOf(get(r, "intent")),
+      crmIntent: intentOf(get(r, "intent") || opts.defaultIntent || ""),
       crmCallQueue: "none",
       crmNotes: notes || null,
       tags: tags.length ? tags : undefined,
@@ -256,7 +270,7 @@ export interface LeadImportResult {
   totalLeads: number;
 }
 
-export async function applyLeadImport(plan: LeadImportPlan): Promise<LeadImportResult> {
+export async function applyLeadImport(plan: LeadImportPlan, canEditMatch?: (lead: Lead) => boolean): Promise<LeadImportResult> {
   let created = 0;
   let enriched = 0;
   const errors = [...plan.errors];
@@ -271,6 +285,7 @@ export async function applyLeadImport(plan: LeadImportPlan): Promise<LeadImportR
       } else if (w.enrichLeadId && w.enrichPatch) {
         const lead = byId.get(w.enrichLeadId);
         if (!lead) { errors.push(`line ${w.row.line}: lead ${w.enrichLeadId} no longer exists`); continue; }
+        if (!canEditMatch?.(lead)) { errors.push(`line ${w.row.line}: existing match requires ownership review`); continue; }
         upsertLeadQuiet({ ...lead, ...w.enrichPatch } as never);
         enriched++;
       }
