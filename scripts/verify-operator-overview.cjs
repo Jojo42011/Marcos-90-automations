@@ -8,6 +8,8 @@ const leadsById={},conversationsByLeadId={};
  if(i===1)Object.assign(leadsById[id],{listingStatus:'off_market',stageChanges:[{from:'new_lead',to:'appointment_set',at:at(-4),actor:'Jordan Lee'}],deal:{name:'Cedar Lane sale',address:'218 Example Lane',value:520000,stage:'prospect',closeDate:day(67),notes:'Plans to move closer to family.'}});
  conversationsByLeadId[id]={messages:i===2?[{role:'user',text:'IG second contact fixture',at:at(-2)}]:i===0?[{role:'assistant',text:'IG outbound fixture',at:at(-4)},{role:'user',text:'IG inbound fixture',at:at(-2)}]:i===4?[{role:'user',text:'TikTok inbound fixture',at:at(-4)},{role:'assistant',text:'TikTok outbound fixture',at:at(-2)}]:[]}
 });
+delete leadsById["fiction-0"].email;
+leadsById["fiction-4"].assignedUserId="other-agent";
 fs.writeFileSync(path.join(tmp,'db.json'),JSON.stringify({idCounter:50,leadsById,leadKeyToId:{},conversationsByLeadId,commandTasks:[]}));
 const env={SystemRoot:process.env.SystemRoot,PATH:process.env.PATH,TEMP:os.tmpdir(),TMP:os.tmpdir(),PORT:'3947',DATA_DIR:tmp,DB_JSON_PATH:path.join(tmp,'db.json'),TASKS_JSON_PATH:path.join(tmp,'tasks.json'),AUTH_DB_PATH:path.join(tmp,'auth.db'),SITE_LOGIN_ENABLED:'0'};
 env.TENANT_DATA_ROOT=tmp;env.QUO_DB_PATH=path.join(tmp,'quo.db');env.SMS_DB_PATH=path.join(tmp,'sms.db');process.env.QUO_DB_PATH=env.QUO_DB_PATH;process.env.SMS_DB_PATH=env.SMS_DB_PATH;
@@ -15,21 +17,44 @@ const quo=require('../dist/src/core/quoStore.js'), sms=require('../dist/src/core
 for(const [i,direction] of ['incoming','outgoing'].entries())quo.upsertQuoMessage({id:'q'+i,conversationId:'q-thread',phoneNumberId:'fiction-line',peerKey:'2025550100',peer:'+12025550100',direction,text:'Quo '+direction+' fixture',status:'delivered',createdAt:at(-1+i),userId:null});
 for(const [id,peerKey,direction,status,n] of [['duplicate','2025550103','incoming','received',0],['failed','2025550101','outgoing','failed',0],['queued','2025550101','outgoing','queued',1]])quo.upsertQuoMessage({id,conversationId:'q-'+id,phoneNumberId:'fiction-line',peerKey,peer:'+1'+peerKey,direction,text:'SMS attribution guard',status,createdAt:at(n),userId:null});
 for(const [i,direction] of ['inbound','outbound'].entries())sms.logSmsMessage({leadId:'fiction-5',direction,messageBody:'SMS '+direction+' fixture',sentAt:at(-4+i),threadType:'fixture'});
+const fixtureUser={id:"review-agent",name:"Jordan Lee",email:"jordan@example.test",role:"agent",active:true,assignedLeadIds:["fiction-1"]};
+fs.writeFileSync(path.join(tmp,"users.json"),JSON.stringify([fixtureUser]));
+process.env.AUTH_DB_PATH=env.AUTH_DB_PATH;
+let session;
+const fixtureHeaders={"Content-Type":"application/json"};
 const srv=spawn(process.execPath,['dist/src/server.js'],{cwd,env,stdio:['ignore','pipe','pipe']});let log='';srv.stdout.on('data',d=>log=(log+d).slice(-2500));srv.stderr.on('data',d=>log=(log+d).slice(-2500));
-const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});assert.ok(r.ok,p+' '+r.status);return r.json()};
+const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:fixtureHeaders,body:body?JSON.stringify(body):undefined});assert.ok(r.ok,p+' '+r.status);return r.json()};
 (async()=>{let browser;try{
  for(let i=0;i<120;i++){try{if((await fetch(B+'/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,250))}
+ session=require("../dist/src/core/authStore.js").createSession(fixtureUser.id,{headers:{}});
+ fixtureHeaders.Cookie="mp_sid="+session;
  const importPath='/api/leads/import-csv';
  const conflict=await api(importPath,'POST',{csv:'Name,Phone,Email\nConflicting Example,2025550100,contact1@example.test'});
  assert.equal(conflict.ambiguous,1);
+ const withheld=await api(importPath,"POST",{csv:"Name,Email\nFictional Match,contact4@example.test"});
+ assert.equal(withheld.skip,1);
+ assert.equal(withheld.sample[0].matchedLeadId,undefined);
+ assert.match(withheld.sample[0].reason,/ownership review/);
+ const heldInput={csv:"Name,Email\nFictional Match,contact4@example.test",apply:true,reviewId:withheld.reviewId};
+ const skipped=await api(importPath,"POST",heldInput);
+ assert.equal(skipped.enriched,0);
+ const ownedInput={csv:"Name,Phone,Email\nAlex Rivera,2025550100,owned@example.test"};
+ const owned=await api(importPath,"POST",ownedInput);
+ assert.equal(owned.enrich,1);
+ assert.equal((await api(importPath,"POST",{...ownedInput,apply:true,reviewId:owned.reviewId})).enriched,1);
+ const unassigned=await api(importPath,"POST",{csv:"Name,Email\nUnassigned Match,contact5@example.test"});
+ assert.equal(unassigned.skip,1);
+ assert.equal(unassigned.sample[0].matchedLeadId,undefined);
+ const denied=await fetch(B+"/api/crm/lead/fiction-4/pipeline",{method:"PATCH",headers:fixtureHeaders,body:JSON.stringify({side:"buyer",stage:"closed"})});
+ assert.equal(denied.status,404);
  const restricted={csv:'Name,Phone,Do Not Call\nFinley Example,2025550179,Yes'};
  const held=await api(importPath,'POST',restricted);assert.match(held.errors[0],/Contact-policy/);
- const heldApply=await fetch(B+importPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...restricted,apply:true})});
+ const heldApply=await fetch(B+importPath,{method:'POST',headers:fixtureHeaders,body:JSON.stringify({...restricted,apply:true})});
  assert.equal(heldApply.status,422);
  const custom={csv:'Owner Label,Callback,Log\nFinley Example,2025550179,Requested property details',headerOverrides:{'Owner Label':'Name',Callback:'Phone',Log:'Notes'},defaultIntent:'seller',source:'Mojo',tags:['Expired']};
  const mapped=await api(importPath,'POST',custom);
  assert.equal(mapped.create,1);assert.equal(mapped.sample[0].name,'Finley Example');assert.deepEqual(mapped.unmappedHeaders,[]);
- const stale=await fetch(B+importPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...custom,apply:true,reviewId:'stale'})});
+ const stale=await fetch(B+importPath,{method:'POST',headers:fixtureHeaders,body:JSON.stringify({...custom,apply:true,reviewId:'stale'})});
  assert.equal(stale.status,409);
  for (const [lead,side,first,next] of [
    ["fiction-0","buyer","nurture","appointment_set"],
@@ -41,7 +66,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
    assert.equal(records[0][side+"Stage"],first);
    await api("/api/tracker/records/"+records[0].id+"/stage","POST",{side,stage:next});
    assert.equal((await api(pipeline))[side],next);
-   const wrong=await fetch(B+pipeline,{method:"PATCH",headers:{"Content-Type":"application/json"},
+   const wrong=await fetch(B+pipeline,{method:"PATCH",headers:fixtureHeaders,
      body:JSON.stringify({side,stage:side==="buyer"?"listing_appointment_set":"actively_showing"})});
    assert.equal(wrong.status,400);
  }
@@ -49,7 +74,7 @@ const api=async(p,method='GET',body)=>{const r=await fetch(B+p,{method,headers:{
  for(const width of [1280,480]){
  const context=await browser.newContext({viewport:{width,height:900}});
  const page=await context.newPage();
- await page.context().addCookies([{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
+ await page.context().addCookies([{name:'mp_sid',value:session,url:B},{name:'mp_account',value:'review-agent',url:B},{name:'mp_account_id',value:'review-agent',url:B}]);
  await page.route('**/*',r=>new URL(r.request().url()).origin===B?r.continue():r.abort());
  if(process.env.PREVIEW_THEME)await page.route('**/api/account/preferences',r=>r.fulfill({json:{preferences:{theme:process.env.PREVIEW_THEME,accent:'#a92028',density:'comfortable',fontSize:14,reducedMotion:true}}}));
  await page.route('**/api/auth/me',r=>r.fulfill({json:{user:{id:'review-agent',name:'Jordan Lee',role:'agent'}}}));

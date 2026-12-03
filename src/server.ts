@@ -196,7 +196,7 @@ import {
   getTagTemplates,
 } from "./core/tagTemplates.js";
 import { filterDashboardLeads } from "./core/leadFilter.js";
-import type { LeadFilter, CrmStatusValue } from "./core/types.js";
+import type { Lead, LeadFilter, CrmStatusValue } from "./core/types.js";
 import { addVocabulary, listVocabulary, removeVocabulary, vocabularyStats } from "./core/crmVocabulary.js";
 import { isInternalCall } from "./core/internalCall.js";
 import { resolveSendingLine } from "./core/sendingIdentity.js";
@@ -3725,7 +3725,11 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
   }
   try {
     const { planLeadImport, applyLeadImport } = await import("./core/leadCsvImport.js");
+    const operator = sessionUserSync(req);
+    if (!operator) { res.status(401).json({ error: "Sign in to import contacts." }); return; }
+    const canEditMatch = (lead: Lead) => canEditMatchedLead(sessionUserSync(req), lead);
     const plan = await planLeadImport(csv, {
+      canEditMatch,
       defaultIntent: body.defaultIntent === "buyer_seller" ? "buyer_seller" : body.defaultIntent === "seller" ? "seller" : undefined,
       headerOverrides: body.headerOverrides && typeof body.headerOverrides === "object" ? Object.fromEntries(Object.entries(body.headerOverrides).filter((entry): entry is [string,string]=>typeof entry[1]==="string")) : undefined,
       defaultSource: typeof body.source === "string" && body.source.trim() ? body.source.trim() : undefined,
@@ -3752,8 +3756,7 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
       return;
     }
     if (plan.errors.length) { res.status(422).json({error:plan.errors.join(" · ")}); return; }
-    const operator = sessionUserSync(req);
-    if (operator) {
+    {
       for (const write of plan._writes) {
         if (write.create) {
           write.create.assignedUserId = operator.id;
@@ -3761,7 +3764,7 @@ app.post("/api/leads/import-csv", express.json({ limit: "8mb" }), async (req, re
         }
       }
     }
-    const result = await applyLeadImport(plan);
+    const result = await applyLeadImport(plan, canEditMatch);
     res.json({ ok: true, dryRun: false, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, error: (err as Error).message });
@@ -11667,11 +11670,24 @@ app.route("/api/crm/lead/:id/pipeline")
   .get(peoplePipeline)
   .patch(express.json({ limit: "4kb" }), peoplePipeline);
 
+function canEditMatchedLead(user: ReturnType<typeof sessionUserSync>, lead: Lead) {
+  return Boolean(user?.id && (user.id === lead.assignedUserId || user.assignedLeadIds?.includes(lead.id)));
+}
+
+async function canStageTracker(req: express.Request, record: ReturnType<typeof getTrackerRecord>) {
+  if (!record?.leadId) return false;
+  const lead = await getLeadById(record.leadId);
+  if (!lead || !canEditMatchedLead(sessionUserSync(req), lead)) return false;
+  if (record.assignedTo && record.assignedTo !== lead.assignedUserName) return false;
+  const { getTrackerDb } = await import("./core/trackerStore.js");
+  return getTrackerDb().prepare("SELECT id FROM tracker_records WHERE lead_id = ? LIMIT 2").all(lead.id).length === 1;
+}
+
 async function peoplePipeline(req: express.Request, res: express.Response) {
   if (!dashboardTokenOk(req)) { res.sendStatus(401); return; }
   const lead = await getLeadById(String(req.params.id));
   const user = sessionUserSync(req);
-  if (!lead || (user && user.id !== tenantOwner() && user.id !== lead.assignedUserId && !user.assignedLeadIds?.includes(lead.id))) {
+  if (!lead || !canEditMatchedLead(user, lead)) {
     res.sendStatus(404); return;
   }
   const { getTrackerDb, getTrackerRecordByLead } = await import("./core/trackerStore.js");
@@ -11744,10 +11760,16 @@ app.get("/api/tracker/records/:id", (req, res) => {
   res.json({ ok: true, record: rec, tasks: linkedTasks(rec) });
 });
 
-app.post("/api/tracker/records", express.json({ limit: "256kb" }), (req, res) => {
+app.post("/api/tracker/records", express.json({ limit: "256kb" }), async (req, res) => {
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) { res.status(400).json({ ok: false, error: "name is required" }); return; }
+  if (body.leadId) {
+    const lead = await getLeadById(String(body.leadId));
+    if (!lead || !canEditMatchedLead(sessionUserSync(req),lead)) { res.sendStatus(403); return; }
+    const { getTrackerRecordByLead } = await import("./core/trackerStore.js");
+    if (getTrackerRecordByLead(lead.id)) { res.status(409).json({error:"Review the existing tracker deal."}); return; }
+  }
   res.json({ ok: true, record: createTrackerRecord({ ...(body as object), name } as never) });
 });
 
@@ -11756,6 +11778,7 @@ app.patch("/api/tracker/records/:id", express.json({ limit: "256kb" }), async (r
   const id = String(req.params.id);
   const before = getTrackerRecord(id);
   if (!before) { res.status(404).json({ ok: false, error: "Not found" }); return; }
+  if (["buyerStage","sellerStage","sides","stageMeta","leadId"].some(key => key in body) && (!await canStageTracker(req,before) || ("leadId" in body && body.leadId !== before.leadId))) { res.sendStatus(403); return; }
   // Sanitise here too, so a client cannot write arbitrary shapes into the
   // checklist column — and so taskId survives the round trip.
   if ("checklist" in body) body.checklist = parseChecklist(body.checklist) ?? [];
@@ -11818,11 +11841,12 @@ app.delete("/api/tracker/records/:id/tasks/:itemId", (req, res) => {
 });
 
 /** Move one side of a record along its pipeline. */
-app.post("/api/tracker/records/:id/stage", express.json({ limit: "16kb" }), (req, res) => {
+app.post("/api/tracker/records/:id/stage", express.json({ limit: "16kb" }), async (req, res) => {
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
   const side = body.side === "seller" ? "seller" : "buyer";
   const stage = body.stage === null ? null : String(body.stage || "");
   const meta = body.meta && typeof body.meta === "object" ? (body.meta as never) : undefined;
+  if (!await canStageTracker(req,getTrackerRecord(String(req.params.id)))) { res.sendStatus(403); return; }
   const rec = setTrackerStage(String(req.params.id), side, stage, meta);
   if (!rec) { res.status(404).json({ ok: false, error: "Not found" }); return; }
   res.json({ ok: true, record: rec });
@@ -11833,7 +11857,7 @@ app.post("/api/tracker/records/:id/stage", express.json({ limit: "16kb" }), (req
  * ~991 records real DM signal cannot reach, and for advancing anyone past
  * Contacted (which needs an actual call/showing, so it is a manual decision).
  */
-app.post("/api/tracker/records/bulk-stage", express.json({ limit: "64kb" }), (req, res) => {
+app.post("/api/tracker/records/bulk-stage", express.json({ limit: "64kb" }), async (req, res) => {
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
   const ids = Array.isArray(body.ids)
     ? body.ids.filter((x): x is string => typeof x === "string").slice(0, 500)
@@ -11844,6 +11868,7 @@ app.post("/api/tracker/records/bulk-stage", express.json({ limit: "64kb" }), (re
   const moved: string[] = [];
   const notFound: string[] = [];
   for (const id of ids) {
+    if (!await canStageTracker(req,getTrackerRecord(id))) { notFound.push(id); continue; }
     const rec = setTrackerStage(id, side, stage);
     if (rec) moved.push(id);
     else notFound.push(id);

@@ -109,6 +109,7 @@ export interface LeadImportOptions {
   /** Source stamped on rows that don't carry their own (e.g. "Mojo"). */
   defaultSource?: string;
   /** Extra tags added to every imported lead (e.g. ["mojo-import"]). */
+  canEditMatch?: (lead: Lead) => boolean;
   defaultIntent?: CrmIntent;
   headerOverrides?: Record<string,string>;
   tags?: string[];
@@ -187,7 +188,7 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
       plan.ambiguous++;
       push({
         line: i + 1, action: "ambiguous", name, phone, email,
-        reason: `${matches.length} existing leads match these contact details (${matches.map((l) => l.id).join(", ")}) — left alone`,
+        reason: "Multiple contacts matched. Review this row separately.",
       });
       continue;
     }
@@ -202,6 +203,11 @@ export async function planLeadImport(csvText: string, opts: LeadImportOptions = 
 
     if (matches.length === 1) {
       const lead = matches[0];
+      if (!opts.canEditMatch?.(lead)) {
+        plan.skip++;
+        push({ line: i + 1, action: "skip", name, phone, email, reason: "Existing match requires ownership review." });
+        continue;
+      }
       /* Fill only what is EMPTY. The DM funnel's captured name, a typed note,
          a linked listing — none of that is this file's to overwrite. */
       const fills: Array<{ field: string; to: string }> = [];
@@ -264,7 +270,7 @@ export interface LeadImportResult {
   totalLeads: number;
 }
 
-export async function applyLeadImport(plan: LeadImportPlan): Promise<LeadImportResult> {
+export async function applyLeadImport(plan: LeadImportPlan, canEditMatch?: (lead: Lead) => boolean): Promise<LeadImportResult> {
   let created = 0;
   let enriched = 0;
   const errors = [...plan.errors];
@@ -279,6 +285,7 @@ export async function applyLeadImport(plan: LeadImportPlan): Promise<LeadImportR
       } else if (w.enrichLeadId && w.enrichPatch) {
         const lead = byId.get(w.enrichLeadId);
         if (!lead) { errors.push(`line ${w.row.line}: lead ${w.enrichLeadId} no longer exists`); continue; }
+        if (!canEditMatch?.(lead)) { errors.push(`line ${w.row.line}: existing match requires ownership review`); continue; }
         upsertLeadQuiet({ ...lead, ...w.enrichPatch } as never);
         enriched++;
       }
