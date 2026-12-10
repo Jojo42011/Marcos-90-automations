@@ -152,7 +152,7 @@ try {
  assert.equal((await request('/api/harvey/conversations/'+preserved.id,cookies.carlos)).status,200);
  const anonymous=await request('/api/dashboard/data');assert.equal(anonymous.status,401);
  const webhook=await request('/webhook','','POST',{});assert.equal(webhook.status,400);
- const hook={id:'signed-comment-fixture',event:'comment.received',account:{accountId:'wesley-social'},comment:{id:'shared-comment',platformPostId:'fixture-post',platform:'tiktok',text:'Location?',author:{id:'fixture-author'},createdAt:new Date().toISOString()}};
+ const hook={id:'signed-comment-fixture',event:'comment.received',account:{accountId:'marco-social'},comment:{id:'shared-comment',platformPostId:'fixture-post',platform:'tiktok',text:'Location?',author:{id:'fixture-author'},createdAt:new Date().toISOString()}};
  const signature=createHmac('sha256','fixture-hook-secret').update(JSON.stringify(hook)).digest('hex');
  assert.equal((await request('/api/zernio/webhook','','POST',hook)).status,401);
  const accepted=await request('/api/zernio/webhook','','POST',hook,{'x-zernio-signature':signature});assert.equal(accepted.status,200);
@@ -170,6 +170,23 @@ try {
  for(const u of users){const status=await request('/api/video-knowledge',cookies[u.id]);assert.equal(status.status,200);assert.equal(status.data.enabled,false);assert.equal(status.data.accountConfigured,true);}
  check('video review stays on the authenticated shared automation service and remains disabled',()=>assert.ok(true));
  assert.equal((await request('/api/zernio/webhook','','POST',hook,{'x-zernio-signature':signature})).data.duplicate,true);
+ // Wesley's standalone app owns outbound; CRM accepts duplicate provider deliveries without processing.
+ const wesleyHook={...hook,id:'wesley-comment-fixture',account:{accountId:'wesley-social'},comment:{...hook.comment,id:'wesley-comment'}};
+ const wesleyDmHook={id:'wesley-dm-fixture',event:'message.received',account:{accountId:'wesley-social',platform:'tiktok'},message:{id:'wesley-message',conversationId:'fixture-wesley',text:'Details please',direction:'incoming',platform:'tiktok',sender:{id:'wesley-fixture-lead'}}};
+ for(const event of [wesleyHook,wesleyDmHook]){
+  const signed={'x-zernio-signature':createHmac('sha256','wesley-fixture-hook').update(JSON.stringify(event)).digest('hex')};
+  for(let retry=0;retry<2;retry++){
+   const ack=await request('/api/zernio/webhook','','POST',event,signed);
+   assert.equal(ack.status,200);assert.equal(ack.data.reason,'standalone_reply_owner');assert.equal(ack.data.reply,undefined);
+  }
+ }
+ assert.equal((await request('/api/comment-agent/status',cookies.marco)).data.recent.length,1,'Wesley must never enter shared comment queue');
+ assert(!(await request('/api/dm/conversations',cookies.wesley)).data.conversations.some(c=>c.userId==='wesley-fixture-lead'),'Wesley event must not run CRM pipeline');
+ for(const platform of ['tiktok','instagram']){
+  const legacy=await request('/simulate',cookies.wesley,'POST',{platform,user_id:'wesley-legacy-fixture',message:'Details please',comment_or_dm:'dm'});
+  assert.equal(legacy.status,200);assert.equal(legacy.data.reply,null,'Wesley CRM preview must not generate a reply');
+ }
+ check('Wesley signed events and retries are view-only in CRM; account-scoped social paths never reply',()=>assert.ok(true));
  check('signed comments reach one shared durable service without login; all team consoles agree; invalid signatures and anonymous console reads remain blocked',()=>assert.ok(true));
  check('anonymous dashboard requests remain blocked; ManyChat reaches its payload validation',()=>assert.ok(true));
  assert.equal((await request('/api/auth/team',cookies.carlos,'POST',{name:'Other',email:'other@example.com'})).status,403);

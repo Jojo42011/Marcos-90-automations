@@ -1,3 +1,4 @@
+import { sharedCrmOwnsSocialReplies } from "../../core/socialReplyOwnership.js";
 /**
  * Zernio comment surface — reading TikTok comments and posting public replies.
  *
@@ -227,6 +228,9 @@ export async function postCommentReply(input: {
   message: string;
   idempotencyKey?: string;
 }): Promise<PostCommentReplyResult> {
+  if (!sharedCrmOwnsSocialReplies(input.accountId)) {
+    return { success: false, status: 403, error: "Replies are owned by the standalone Wesley app" };
+  }
   if (!apiKey()) {
     return { success: false, status: 0, error: "ZERNIO_DM_API_KEY is not set" };
   }

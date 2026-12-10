@@ -1,3 +1,4 @@
+import { sharedCrmOwnsSocialReplies } from "../core/socialReplyOwnership.js";
 /**
  * Run modules in order by lead state. Single entry for webhook-driven flow.
  */
@@ -263,6 +264,10 @@ export async function run(
   payload: IncomingWebhookPayload,
   log?: MarcoLogContext,
 ): Promise<PipelineResult> {
+  // Covers legacy ManyChat and direct/queued CRM entry points as well as Zernio.
+  if (/tiktok|instagram|facebook/i.test(payload.platform) && !sharedCrmOwnsSocialReplies()) {
+    return { reply: null, lead: await db.getLead(payload.platform, payload.userId) };
+  }
   const requestId = log?.requestId ?? newMarcoRequestId();
   const correlationId = log?.correlationId ?? marcoCorrelationId(payload.platform, payload.userId);
   const ctx: MarcoLogContext = { requestId, correlationId };
