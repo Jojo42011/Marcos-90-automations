@@ -1,3 +1,4 @@
+import { sharedCrmOwnsSocialReplies } from "./core/socialReplyOwnership.js";
 import {registerDialer} from './dialer/routes.js';
 import {startDialerSync} from './dialer/sync.js';
 import { hasDmPhoneCapture } from "./core/dmMetrics.js";
@@ -6635,6 +6636,16 @@ app.post(
 
     /* One endpoint, two event families. `comment.received` is handled first
        because it is the cheaper check and the two never overlap. */
+    // Wesley's provider profile also delivers here for CRM visibility. Its separate
+    // app owns replies; never forward these events into a Marco-style CRM worker.
+    const eventAccount = body && typeof body === "object"
+      ? (body as { account?: { accountId?: string; id?: string } }).account : undefined;
+    const eventAccountId = eventAccount?.accountId || eventAccount?.id;
+    if (!sharedCrmOwnsSocialReplies(eventAccountId)) {
+      res.status(200).json({ ok: true, ignored: true, reason: "standalone_reply_owner" });
+      return;
+    }
+
     const commentEvt = parseZernioInboundComment(body);
     if (commentEvt) {
       const accountId = commentEvt.accountId || zernioTikTokAccountId();

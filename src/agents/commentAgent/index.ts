@@ -1,3 +1,4 @@
+import { sharedCrmOwnsSocialReplies } from "../../core/socialReplyOwnership.js";
 /**
  * The TikTok comment agent: read a comment, decide whether Marco would answer
  * it, and if so post a public reply that earns a DM.
@@ -272,6 +273,10 @@ export async function handleInboundComment(
     classify?: typeof classifyAndDraft;
   },
 ): Promise<CommentAgentOutcome> {
+  // Also covers old queued jobs: do not classify or draft for the external owner.
+  if (!sharedCrmOwnsSocialReplies(accountId)) {
+    return { decision: "skipped_disabled", bucket: null, reply: null, reason: "standalone_reply_owner" };
+  }
   /* 1. Already decided. Zernio replays at-least-once; the ledger is the truth. */
   if (hasActedOnComment(evt.commentId)) {
     return { decision: "skipped_duplicate", bucket: null, reply: null, reason: "already acted" };

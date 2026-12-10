@@ -24,6 +24,7 @@ jobs:
       - run: node scripts/verify-comment-agent.mjs
       - run: node scripts/verify-dm-reliability.mjs
       - run: node scripts/verify-task-owner-recovery.mjs
+      - run: node scripts/verify-social-reply-ownership.mjs
       - run: node scripts/verify-account-isolation.mjs
       - run: node scripts/verify-account-ui.mjs
       - run: node scripts/verify-harvey-credential-consent.mjs

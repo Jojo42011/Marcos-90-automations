@@ -1,3 +1,4 @@
+import { sharedCrmOwnsSocialReplies } from "../../core/socialReplyOwnership.js";
 import { messageWithVideoReference } from "../../videoKnowledge/references.js";
 /**
  * Zernio DM transport — TikTok direct messages, replacing ManyChat on that channel.
@@ -303,6 +304,9 @@ export async function sendZernioReply(input: {
   text: string;
   idempotencyKey?: string;
 }): Promise<ZernioSendResult> {
+  if (!sharedCrmOwnsSocialReplies(input.accountId)) {
+    return { success: false, status: 403, error: "Replies are owned by the standalone Wesley app" };
+  }
   if (!isZernioDmConfigured()) {
     return { success: false, status: 0, error: "ZERNIO_DM_API_KEY is not set" };
   }
