@@ -205,7 +205,7 @@ export interface LeadFilter {
   anniversaryMonth?: number;
 }
 
-export type UserRole = "admin" | "agent" | "isa" | "custom";
+export type UserRole = "admin" | "agent" | "isa" | "custom" | "assigned";
 
 export interface UserPermissions {
   canDeleteTasks: boolean;
@@ -257,6 +257,18 @@ export const ROLE_PERMISSIONS: Record<UserRole, UserPermissions> = {
     canManageAutoPlans: false,
     canViewReports: false,
   },
+  assigned: {
+    canDeleteTasks: false,
+    canViewAllLeads: false,
+    canAccessSettings: false,
+    canAccessAutomations: false,
+    canExportCSV: true,
+    canMassText: false,
+    canMassEmail: false,
+    canManageTags: false,
+    canManageAutoPlans: false,
+    canViewReports: false,
+  },
   custom: {
     canDeleteTasks: false,
     canViewAllLeads: false,
@@ -272,6 +284,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, UserPermissions> = {
 };
 
 export interface CRMUser {
+  assignedWorkspaceId?: string;
   id: string;
   name: string;
   email: string;

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { sharedCrmOwnsSocialReplies } from "./core/socialReplyOwnership.js";
 import {registerDialer} from './dialer/routes.js';
 import {startDialerSync} from './dialer/sync.js';
@@ -110,6 +111,7 @@ import {
   markChatRead,
   chatUnreadCounts,
 } from "./core/teamStore.js";
+import { assignedAgentRoster } from "./core/users.js";
 import { listTeamMembers } from "./core/teamRoster.js";
 import { publicShell, renderPublicListing, renderPublicReport } from "./core/outreachPublicPages.js";
 import {
@@ -1250,14 +1252,19 @@ app.post("/api/auth/team", express.json(), requireAuthAdminApi, async (req, res)
     return;
   }
   const { hashPassword, genTempPassword, recordAudit } = await import("./core/authStore.js");
-  const tempPassword = genTempPassword();
-  const finalRole = roleOk ? role : "agent";
+  const tempPassword = role === "assigned" ? randomBytes(32).toString("base64url") : genTempPassword();
+  if (role==="assigned" && (!process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID ||
+      sessionUserSync(req)?.id!==process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID || !isTenantGateway())) {
+    res.sendStatus(403);return;
+  }
+  const finalRole = role==="assigned" ? "assigned" : roleOk ? role : "agent";
   const created = createUser({
     name,
     email,
     role: finalRole,
     permissions: { ...ROLE_PERMISSIONS[finalRole] },
-    active: true,
+    active: finalRole !== "assigned",
+    assignedWorkspaceId: finalRole==="assigned" ? process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID : undefined,
     avatarInitials: undefined!,
     avatarColor: "#64748b",
     passwordHash: hashPassword(tempPassword),
@@ -1290,7 +1297,7 @@ app.post("/api/auth/team/:id/reset-password", requireAuthAdminApi, async (req, r
     return;
   }
   const { hashPassword, genTempPassword, destroyAllSessionsForUser, recordAudit } = await import("./core/authStore.js");
-  const tempPassword = genTempPassword();
+  const tempPassword = target.role === "assigned" ? randomBytes(32).toString("base64url") : genTempPassword();
   updateUser(id, { passwordHash: hashPassword(tempPassword), mustChangePassword: true });
   destroyAllSessionsForUser(id);
   const actor = (req as express.Request & { crmUser?: import("./core/types.js").CRMUser }).crmUser;
@@ -4430,7 +4437,7 @@ app.get("/api/crm/lead/:id/team", async (req, res) => {
       primary: { userId: lead.assignedUserId ?? null, userName: lead.assignedUserName ?? null },
       members: store.listAssignments(lead.id),
       roles: store.TEAM_ROLES,
-      roster: listTeamMembers(),
+      roster: [...listTeamMembers(), ...assignedAgentRoster()],
     });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
@@ -4450,7 +4457,7 @@ app.put("/api/crm/lead/:id/team", express.json({ limit: "16kb" }), async (req, r
       const userId = typeof p.userId === "string" ? p.userId.trim() : "";
       const { updateLeadCrmFields } = await import("./core/db.js");
       if (userId) {
-        const member = listTeamMembers().find((m) => m.id === userId);
+        const member = [...listTeamMembers(), ...assignedAgentRoster()].find((m) => m.id === userId);
         await updateLeadCrmFields({
           leadId: lead.id,
           assignedUserId: userId,
@@ -15640,7 +15647,7 @@ if (process.env.ACCOUNT_ISOLATION !== "true") {
   }
 }
 
-httpServer.listen(PORT, tenantOwner() ? "127.0.0.1" : "0.0.0.0", () => {
+httpServer.listen(PORT, (tenantOwner() || process.env.CRM_LOOPBACK_ONLY==="true") ? "127.0.0.1" : "0.0.0.0", () => {
   PORT = (httpServer.address() as import("net").AddressInfo).port;
   if (isTenantGateway()) {
     setCrmApiCatalogue([], `http://127.0.0.1:${PORT}`);
