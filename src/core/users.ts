@@ -67,7 +67,7 @@ function normalizeUser(raw: Record<string, unknown>): CRMUser | null {
   const email = typeof raw.email === "string" ? raw.email.trim() : "";
   if (!name || !email) return null;
   const role =
-    raw.role === "admin" || raw.role === "agent" || raw.role === "isa" || raw.role === "custom"
+    raw.role === "admin" || raw.role === "agent" || raw.role === "isa" || (raw.role === "custom" || raw.role === "assigned")
       ? raw.role
       : "agent";
   const permsRaw = raw.permissions && typeof raw.permissions === "object" ? (raw.permissions as UserPermissions) : null;
@@ -84,6 +84,7 @@ function normalizeUser(raw: Record<string, unknown>): CRMUser | null {
     role,
     permissions,
     assignedLeadIds,
+    assignedWorkspaceId: typeof raw.assignedWorkspaceId === "string" ? raw.assignedWorkspaceId : undefined,
     active: raw.active !== false,
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : nowIso(),
     lastLogin: typeof raw.lastLogin === "string" ? raw.lastLogin : undefined,
@@ -128,6 +129,11 @@ function readUsers(allAccounts = false): CRMUser[] {
   }
 }
 
+export function assignedAgentRoster() {
+  if (!process.env.TENANT_OWNER_ID || process.env.TENANT_OWNER_ID !== process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID) return [];
+  return readUsers(true).filter(user=>user.active && user.role==="assigned" && user.assignedWorkspaceId===process.env.TENANT_OWNER_ID)
+    .map(({id,name})=>({id,name,role:"Agent",color:"#64748b"}));
+}
 export function getUsers(): CRMUser[] { return readUsers(); }
 /** Explicit shared Dialer projection; no credentials, permissions or private profile data. */
 export function getDialerTeam() {
@@ -161,6 +167,7 @@ export function createUser(data: Omit<CRMUser, "id" | "createdAt">): CRMUser {
     role,
     permissions: data.permissions ?? { ...ROLE_PERMISSIONS[role] },
     assignedLeadIds: data.assignedLeadIds,
+    assignedWorkspaceId: data.assignedWorkspaceId,
     active: data.active !== false,
     createdAt: nowIso(),
     lastLogin: data.lastLogin,
