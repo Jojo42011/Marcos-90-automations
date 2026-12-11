@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { sharedCrmOwnsSocialReplies } from "./core/socialReplyOwnership.js";
 import {registerDialer} from './dialer/routes.js';
 import {startDialerSync} from './dialer/sync.js';
@@ -1251,7 +1252,7 @@ app.post("/api/auth/team", express.json(), requireAuthAdminApi, async (req, res)
     return;
   }
   const { hashPassword, genTempPassword, recordAudit } = await import("./core/authStore.js");
-  const tempPassword = genTempPassword();
+  const tempPassword = role === "assigned" ? randomBytes(32).toString("base64url") : genTempPassword();
   if (role==="assigned" && (!process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID ||
       sessionUserSync(req)?.id!==process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID || !isTenantGateway())) {
     res.sendStatus(403);return;
@@ -1296,7 +1297,7 @@ app.post("/api/auth/team/:id/reset-password", requireAuthAdminApi, async (req, r
     return;
   }
   const { hashPassword, genTempPassword, destroyAllSessionsForUser, recordAudit } = await import("./core/authStore.js");
-  const tempPassword = genTempPassword();
+  const tempPassword = target.role === "assigned" ? randomBytes(32).toString("base64url") : genTempPassword();
   updateUser(id, { passwordHash: hashPassword(tempPassword), mustChangePassword: true });
   destroyAllSessionsForUser(id);
   const actor = (req as express.Request & { crmUser?: import("./core/types.js").CRMUser }).crmUser;

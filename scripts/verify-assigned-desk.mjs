@@ -51,7 +51,7 @@ try {
     const provision=await api(marco,"/api/auth/team","POST",{name:"Future agent",email:"future@example.invalid",role:"assigned"});
     assert.equal(provision.status,201);
     const created=await provision.json();
-    assert.equal(created.user.role,"assigned");assert.equal(created.user.active,false);assert.equal(created.user.mustChangePassword,true);
+    assert.match(created.tempPassword,/^[A-Za-z0-9_-]{43}$/);assert.equal(created.user.role,"assigned");assert.equal(created.user.active,false);assert.equal(created.user.mustChangePassword,true);
     const denied=await api(created.user,"/api/auth/login","POST",{email:created.user.email,password:created.tempPassword});
     assert.equal(denied.status,401);
   }
