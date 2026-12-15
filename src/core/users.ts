@@ -1,4 +1,5 @@
-import { dataPath } from "./tenantData.js";
+import { destroyAllSessionsForUser } from "./authStore.js";
+import { dataPath, isTenantGateway } from "./tenantData.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFileSync, constants } from "fs";
 import { dirname, join } from "path";
 
@@ -129,6 +130,12 @@ function readUsers(allAccounts = false): CRMUser[] {
   }
 }
 
+export function canManageAssignedAccount(actor: CRMUser | null, workspaceId: string | undefined): boolean {
+  const owner = process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID;
+  return isTenantGateway() && !!owner && owner === workspaceId &&
+    actor?.id === owner && actor.role === "admin" && actor.active && !actor.mustChangePassword;
+}
+
 export function assignedAgentRoster() {
   if (!process.env.TENANT_OWNER_ID || process.env.TENANT_OWNER_ID !== process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID) return [];
   return readUsers(true).filter(user=>user.active && user.role==="assigned" && user.assignedWorkspaceId===process.env.TENANT_OWNER_ID)
@@ -200,8 +207,12 @@ export function updateUser(id: string, updates: Partial<CRMUser>): CRMUser | nul
         : avatarInitialsFromName(name),
     avatarColor: updates.avatarColor ?? cur.avatarColor,
   };
+  // A failed revocation leaves the user inactive. Retry before reactivation
+  // so an old session can never be restored by enabling the account again.
+  if (updates.active === true && !cur.active) destroyAllSessionsForUser(id);
   users[idx] = next;
   saveUsers(users);
+  if (updates.active === false) destroyAllSessionsForUser(id);
   return next;
 }
 

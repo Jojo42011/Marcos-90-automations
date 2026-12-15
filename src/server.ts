@@ -111,7 +111,7 @@ import {
   markChatRead,
   chatUnreadCounts,
 } from "./core/teamStore.js";
-import { assignedAgentRoster } from "./core/users.js";
+import { assignedAgentRoster, canManageAssignedAccount } from "./core/users.js";
 import { listTeamMembers } from "./core/teamRoster.js";
 import { publicShell, renderPublicListing, renderPublicReport } from "./core/outreachPublicPages.js";
 import {
@@ -1240,6 +1240,9 @@ app.post("/api/auth/team", express.json(), requireAuthAdminApi, async (req, res)
   const name = String(req.body?.name || "").trim();
   const email = String(req.body?.email || "").trim();
   const role = req.body?.role;
+  if (role === "assigned" && !canManageAssignedAccount(sessionUserSync(req), process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID)) {
+    return res.sendStatus(403);
+  }
   const roleOk = role === "admin" || role === "agent" || role === "isa" || role === "custom";
   if (!name || !email) {
     res.status(400).json({ error: "Name and email are required" });
@@ -1253,10 +1256,6 @@ app.post("/api/auth/team", express.json(), requireAuthAdminApi, async (req, res)
   }
   const { hashPassword, genTempPassword, recordAudit } = await import("./core/authStore.js");
   const tempPassword = role === "assigned" ? randomBytes(32).toString("base64url") : genTempPassword();
-  if (role==="assigned" && (!process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID ||
-      sessionUserSync(req)?.id!==process.env.ASSIGNED_LEAD_SOURCE_OWNER_ID || !isTenantGateway())) {
-    res.sendStatus(403);return;
-  }
   const finalRole = role==="assigned" ? "assigned" : roleOk ? role : "agent";
   const created = createUser({
     name,
@@ -1282,8 +1281,12 @@ app.get("/api/auth/team", requireAuthAdminApi, (_req, res) => {
 });
 app.patch("/api/auth/team/:id", express.json(), requireAuthAdminApi, async (req, res) => {
   if (typeof req.body?.active !== "boolean") { res.status(400).json({ error: "active must be a boolean" }); return; }
-  const { updateUser } = await import("./core/users.js");
-  const user = updateUser(String(req.params.id), { active: req.body.active });
+  const target = getUserById(String(req.params.id));
+  if (!target) return res.status(404).json({ error: "User not found" });
+  if (target.role === "assigned" && !canManageAssignedAccount(sessionUserSync(req), target.assignedWorkspaceId)) {
+    return res.sendStatus(403);
+  }
+  const user = updateUser(target.id, { active: req.body.active });
   if (!user) { res.status(404).json({ error: "User not found" }); return; }
   res.json({ ok: true });
 });
@@ -1295,6 +1298,9 @@ app.post("/api/auth/team/:id/reset-password", requireAuthAdminApi, async (req, r
   if (!target) {
     res.status(404).json({ error: "User not found" });
     return;
+  }
+  if (target.role === "assigned" && !canManageAssignedAccount(sessionUserSync(req), target.assignedWorkspaceId)) {
+    return res.sendStatus(403);
   }
   const { hashPassword, genTempPassword, destroyAllSessionsForUser, recordAudit } = await import("./core/authStore.js");
   const tempPassword = target.role === "assigned" ? randomBytes(32).toString("base64url") : genTempPassword();
@@ -10518,6 +10524,8 @@ app.patch("/api/users/:id", express.json(), (req, res) => {
   }
   const id = String(req.params.id || "").trim();
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+  // Assigned accounts are managed exclusively through the sign-in service.
+  if (getUserById(id)?.role === "assigned") return res.sendStatus(403);
   const updates: Partial<CRMUser> = {};
   if (typeof body.name === "string") updates.name = body.name;
   if (typeof body.email === "string") updates.email = body.email;
@@ -10553,6 +10561,7 @@ app.delete("/api/users/:id", (req, res) => {
   }
   const id = String(req.params.id || "").trim();
   const target = getUserById(id);
+  if (target?.role === "assigned") return res.sendStatus(403);
   const ok = deleteUser(id);
   if (!ok) {
     res.status(404).json({ error: "User not found" });
