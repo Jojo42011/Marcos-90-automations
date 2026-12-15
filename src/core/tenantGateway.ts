@@ -9,6 +9,7 @@ import { listDocs } from "./knowledgeStore.js";
 import { canViewWorkspace } from "./workspaceAccess.js";
 import { recoverSharedTasks } from "./sharedTasks.js";
 import { recoverMarcoCrm } from "./crmRecovery.js";
+import { assignedDesk } from "./assignedDesk.js";
 import { fork, ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -42,6 +43,7 @@ export function tenantEnvironment(owner: string, parent = process.env): NodeJS.P
       env[key] = parent[key];
     }
   }
+  if (owner===parent.ASSIGNED_LEAD_SOURCE_OWNER_ID) env.ASSIGNED_LEAD_SOURCE_OWNER_ID=owner;
   Object.assign(env, quoEnvForOwner(owner, parent));
   // Identity is shared; business stores and in-memory state are not.
   env.SHARED_OPENROUTER_BUDGET_DB_PATH = parent.SHARED_OPENROUTER_BUDGET_DB_PATH || dataPath("openrouter-budget.db");
@@ -167,7 +169,7 @@ export function startTenantWorkers(): void {
   listDocs();
   recoverSharedTasks();
   const refresh = () => {
-    const active = new Set(getUsers().filter(u => u.active).map(u => u.id));
+    const active = new Set(getUsers().filter(u => u.active && u.role!=="assigned").map(u => u.id));
     for (const [id, worker] of workers) if (!active.has(id)) worker.child.kill();
     for (const id of active) void ensureWorker(id).catch(err => console.error("[accounts]", err.message));
   };
@@ -196,6 +198,11 @@ const identityPath = (p: string) => /^\/api\/auth\/(?:login|logout|me|change-pas
 
 export function accountMiddleware(sessionUser: (req: Request) => CRMUser | null, internal: (req: Request) => boolean, machine: (req: Request) => boolean = () => false) {
   return async (req: Request, res: Response, next: NextFunction) => {
+    const restricted = sessionUser(req);
+    if (restricted?.role === "assigned") {
+      if (["/api/auth/logout","/api/auth/me","/api/auth/change-password","/change-password","/change-password.html"].includes(req.path)) return next();
+      return assignedDesk(req,res,restricted);
+    }
     if (process.env.ACCOUNT_ISOLATION !== "true") return next();
     res.setHeader("Cache-Control", "no-store");
     const user = sessionUser(req) || accountBridgeUser(req);
@@ -258,6 +265,7 @@ export function accountMiddleware(sessionUser: (req: Request) => CRMUser | null,
 }
 
 export function accountUpgrade(req: IncomingMessage, socket: any, head: Buffer, user: CRMUser | null): boolean {
+  if (user?.role==="assigned") { socket.destroy(); return true; }
   if (!isTenantGateway()) return false;
   if (!user || user.mustChangePassword) { socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n"); return true; }
   void ensureWorker(user.id).then(port => {
